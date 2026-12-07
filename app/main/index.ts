@@ -21,6 +21,7 @@ import { registerTranslationIpc } from './ipc/translation'
 import { registerGeminiChatIpc } from './ipc/geminiChat'
 import { registerExportIpc } from './ipc/export'
 import { registerWindowIpc, HOME_WINDOW_WIDTH, HOME_WINDOW_HEIGHT } from './ipc/window'
+import { closeRouterWindow, registerRouterWindowIpc } from './routerWindow'
 import { getSharedWorker } from './ai/workerProcess'
 import { initAutoUpdater, registerUpdaterIpc } from './updater'
 import { appendCrashLog, registerCrashIpc } from './ipc/crash'
@@ -83,6 +84,8 @@ function createMainWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    // The Router window is part of the editor: it goes with it.
+    closeRouterWindow()
   })
 
   // Chromium recognizes Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z as reserved "edit command"
@@ -175,6 +178,7 @@ app.whenReady().then(() => {
   registerGeminiChatIpc()
   registerExportIpc()
   registerWindowIpc(() => mainWindow)
+  registerRouterWindowIpc(appIconPath())
   registerUpdaterIpc(() => mainWindow)
   registerCrashIpc()
   registerLicenseIpc(() => mainWindow)

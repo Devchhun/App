@@ -47,6 +47,33 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
   boxRef.current = box
   const frame = useRef<HTMLDivElement>(null)
   const drag = useRef<{ dx: number; dy: number } | null>(null)
+  /** Dragged past the editor's edge: it is a window of its own now, which
+   * follows the mouse until it is let go. */
+  const [out, setOut] = useState(false)
+  const outRef = useRef(false)
+  /** The Router already has a window of its own: that is brought forward
+   * instead of a second Router opening here. */
+  const [checked, setChecked] = useState(false)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    let alive = true
+    window.api.windowControls
+      .focusRouterWindow()
+      .then((open) => {
+        if (!alive) return
+        if (open) closeRef.current()
+        else setChecked(true)
+      })
+      .catch(() => alive && setChecked(true))
+    return () => {
+      alive = false
+    }
+  }, [])
+  const popOut = (screenX: number, screenY: number, focus: boolean): void => {
+    const b = boxRef.current
+    void window.api.windowControls.openRouterWindow({ x: screenX, y: screenY, w: b.w, h: b.h }, focus)
+  }
   const keep = (next: FloatBox): void => {
     try {
       localStorage.setItem(FLOAT_KEY, JSON.stringify(next))
@@ -88,12 +115,28 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
     e.preventDefault()
   }
   const move = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (!drag.current) return
-    setBox(fitFloat({ ...boxRef.current, x: e.clientX - drag.current.dx, y: e.clientY - drag.current.dy }))
+    const d = drag.current
+    if (!d) return
+    if (outRef.current) {
+      window.api.windowControls.moveRouterWindow(e.screenX - d.dx, e.screenY - d.dy)
+      return
+    }
+    if (e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) {
+      outRef.current = true
+      setOut(true)
+      popOut(e.screenX - d.dx, e.screenY - d.dy, false)
+      return
+    }
+    setBox(fitFloat({ ...boxRef.current, x: e.clientX - d.dx, y: e.clientY - d.dy }))
   }
   const up = (): void => {
     if (!drag.current) return
     drag.current = null
+    if (outRef.current) {
+      void window.api.windowControls.openRouterWindow(null, true)
+      onClose()
+      return
+    }
     keep(boxRef.current)
   }
 
@@ -103,13 +146,20 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
       className="gemini-router-float"
       role="dialog"
       aria-label="Gemini router"
-      style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+      style={{ left: box.x, top: box.y, width: box.w, height: box.h, visibility: out || !checked ? 'hidden' : undefined }}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
     >
-      <GeminiRouterScreen embedded onClose={onClose} />
+      <GeminiRouterScreen
+        embedded
+        onClose={onClose}
+        onPopOut={() => {
+          popOut(window.screenX + boxRef.current.x, window.screenY + boxRef.current.y, true)
+          onClose()
+        }}
+      />
     </div>,
     document.body
   )
@@ -128,7 +178,20 @@ export function GeminiRouterOverlay({ onClose }: { onClose: () => void }): JSX.E
 /** The Router itself, filling the box it is put in: the whole window (the
  * overlay) or the Player (its Router tab). The main process holds the keys;
  * this only ever receives their masked state. */
-export function GeminiRouterScreen({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }): JSX.Element {
+/** The Router in a window of its own (main.tsx opens it for ?window=router):
+ * dragged by its header, anywhere on the screen. */
+export function GeminiRouterWindow(): JSX.Element {
+  useEffect(() => {
+    document.title = 'Gemini Router'
+  }, [])
+  return (
+    <div className="gemini-router-window">
+      <GeminiRouterScreen embedded onClose={() => void window.api.windowControls.closeRouterWindow()} />
+    </div>
+  )
+}
+
+export function GeminiRouterScreen({ onClose, embedded = false, onPopOut }: { onClose: () => void; embedded?: boolean; onPopOut?: () => void }): JSX.Element {
   const [snapshot, setSnapshot] = useState<GeminiRouterSnapshot | null>(null)
   const [testing, setTesting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -179,6 +242,13 @@ export function GeminiRouterScreen({ onClose, embedded = false }: { onClose: () 
         testing={testing}
         onTest={() => void test()}
         onClose={onClose}
+        headerExtra={
+          onPopOut && (
+            <button className="grt-btn" title="A window of its own, to put anywhere -- outside the editor or on another screen. Dragging the Router past the editor's edge does the same." onClick={onPopOut}>
+              Pop out
+            </button>
+          )
+        }
         extraView={{
           label: 'Gemini Chat',
           title: 'Your Google accounts on the Gemini website, and subtitles translated there by copy and paste',

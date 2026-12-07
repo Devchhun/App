@@ -23281,3 +23281,11 @@ button:hover:not(:disabled) .icon-settings-gear {
 .home-strip-arrow-right { right: 0; background: linear-gradient(270deg, var(--bg) 20%, transparent); }
 .home-strip-frame:hover .home-strip-arrow, .home-strip-arrow:focus-visible { opacity: 1; }
 .home-strip-wrap-small .home-strip-arrow { bottom: 50px; }
+
+/* The Router in a window of its own (GeminiRouterWindow): the whole window,
+   moved by its header like a title bar; its buttons stay buttons. */
+.gemini-router-window { position: fixed; inset: 0; overflow: hidden; background: #0b0e13; }
+.gemini-router-window .grt { height: 100%; }
+.gemini-router-window .grt-head { -webkit-app-region: drag; user-select: none; }
+.gemini-router-window .grt-head button, .gemini-router-window .grt-head input, .gemini-router-window .grt-head a { -webkit-app-region: no-drag; }
+.gemini-router-window .gemini-router-loading { height: 100%; }
