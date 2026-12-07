@@ -9,7 +9,9 @@ export const WINDOW_IPC = {
   maximizedChanged: 'window:maximizedChanged',
   /** The Gemini Router in a window of its own, dragged out of the editor. */
   routerOpen: 'window:routerOpen',
-  routerMove: 'window:routerMove',
+  /** Dragged out: the window follows the mouse (grab offset dx, dy) until routerDrop. */
+  routerFollow: 'window:routerFollow',
+  routerDrop: 'window:routerDrop',
   /** Brings it forward if it is open; answers whether it was. */
   routerFocus: 'window:routerFocus',
   routerClose: 'window:routerClose'

@@ -195,7 +195,8 @@ declare global {
         isMaximized: () => Promise<boolean>
         setMode: (mode: 'home' | 'editor') => Promise<void>
         openRouterWindow: (box: import('@shared/window').RouterWindowBox | null, focus: boolean) => Promise<boolean>
-        moveRouterWindow: (x: number, y: number) => void
+        followRouterWindow: (dx: number, dy: number) => void
+        dropRouterWindow: () => void
         closeRouterWindow: () => Promise<void>
         focusRouterWindow: () => Promise<boolean>
         onMaximizedChanged: (callback: (maximized: boolean) => void) => (() => void)

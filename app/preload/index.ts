@@ -322,7 +322,8 @@ const windowControlsApi = {
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke(WINDOW_IPC.isMaximized),
   setMode: (mode: 'home' | 'editor'): Promise<void> => ipcRenderer.invoke(WINDOW_IPC.setMode, mode),
   openRouterWindow: (box: import('@shared/window').RouterWindowBox | null, focus: boolean): Promise<boolean> => ipcRenderer.invoke(WINDOW_IPC.routerOpen, box, focus),
-  moveRouterWindow: (x: number, y: number): void => ipcRenderer.send(WINDOW_IPC.routerMove, x, y),
+  followRouterWindow: (dx: number, dy: number): void => ipcRenderer.send(WINDOW_IPC.routerFollow, dx, dy),
+  dropRouterWindow: (): void => ipcRenderer.send(WINDOW_IPC.routerDrop),
   closeRouterWindow: (): Promise<void> => ipcRenderer.invoke(WINDOW_IPC.routerClose),
   focusRouterWindow: (): Promise<boolean> => ipcRenderer.invoke(WINDOW_IPC.routerFocus),
   onMaximizedChanged: (callback: (maximized: boolean) => void): (() => void) => {

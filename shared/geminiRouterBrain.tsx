@@ -281,7 +281,14 @@ export function BrainArt({ cx, cy, rx, id, flash = 0 }: { cx: number; cy: number
             <path key={i} d={d} />
           ))}
         </g>
-        <g className="grt-ba-veins" fill="none" stroke="#e6f7ff" strokeWidth={2 * w} strokeLinecap="round" filter={ref('glow')}>
+        {/* The moving runs carry no blur filter (it would be worked out
+            again every frame): a wide faint stroke under each is its glow. */}
+        <g className="grt-ba-veins" fill="none" stroke="#9fdcff" strokeOpacity={0.35} strokeWidth={6 * w} strokeLinecap="round">
+          {art.veins.map((d, i) => (
+            <path key={i} d={d} pathLength={1000} style={{ animationDelay: `${-i * 0.45}s` }} />
+          ))}
+        </g>
+        <g className="grt-ba-veins" fill="none" stroke="#eef9ff" strokeWidth={2 * w} strokeLinecap="round">
           {art.veins.map((d, i) => (
             <path key={i} d={d} pathLength={1000} style={{ animationDelay: `${-i * 0.45}s` }} />
           ))}

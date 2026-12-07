@@ -117,14 +117,13 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
   const move = (e: React.PointerEvent<HTMLDivElement>): void => {
     const d = drag.current
     if (!d) return
-    if (outRef.current) {
-      window.api.windowControls.moveRouterWindow(e.screenX - d.dx, e.screenY - d.dy)
-      return
-    }
+    // Out already: the main process moves it, reading the mouse itself.
+    if (outRef.current) return
     if (e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) {
       outRef.current = true
       setOut(true)
       popOut(e.screenX - d.dx, e.screenY - d.dy, false)
+      window.api.windowControls.followRouterWindow(d.dx, d.dy)
       return
     }
     setBox(fitFloat({ ...boxRef.current, x: e.clientX - d.dx, y: e.clientY - d.dy }))
@@ -133,7 +132,7 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
     if (!drag.current) return
     drag.current = null
     if (outRef.current) {
-      void window.api.windowControls.openRouterWindow(null, true)
+      window.api.windowControls.dropRouterWindow()
       onClose()
       return
     }

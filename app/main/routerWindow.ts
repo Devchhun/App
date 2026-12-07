@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, shell } from 'electron'
+import { BrowserWindow, ipcMain, screen, shell } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { WINDOW_IPC, type RouterWindowBox } from '@shared/window'
@@ -53,7 +53,45 @@ function createRouterWindow(box: RouterWindowBox | null, icon: string): BrowserW
   return win
 }
 
+/** The drag that brought it out: the window keeps the grab point under the
+ * mouse. Ends when the mouse is let go (routerDrop), or after a minute in
+ * case that message never comes. */
+let following: { timer: ReturnType<typeof setInterval>; until: number } | null = null
+
+function followMouse(dx: number, dy: number): void {
+  stopFollowing()
+  const win = routerWindow
+  if (!win || win.isDestroyed()) return
+  // Its size is kept as it is: moving by position alone can change the size
+  // by a pixel on a scaled screen, which shows as a shudder.
+  const [width, height] = win.getSize()
+  let lastX = NaN
+  let lastY = NaN
+  following = {
+    until: Date.now() + 60_000,
+    timer: setInterval(() => {
+      if (!following || win.isDestroyed() || Date.now() > following.until) {
+        stopFollowing()
+        return
+      }
+      const at = screen.getCursorScreenPoint()
+      const x = Math.round(at.x - dx)
+      const y = Math.round(at.y - dy)
+      if (x === lastX && y === lastY) return
+      lastX = x
+      lastY = y
+      win.setBounds({ x, y, width, height })
+    }, 8)
+  }
+}
+
+function stopFollowing(): void {
+  if (following) clearInterval(following.timer)
+  following = null
+}
+
 export function closeRouterWindow(): void {
+  stopFollowing()
   if (routerWindow && !routerWindow.isDestroyed()) routerWindow.close()
   routerWindow = null
 }
@@ -74,8 +112,19 @@ export function registerRouterWindowIpc(icon: string): void {
     }
     return was
   })
-  ipcMain.on(WINDOW_IPC.routerMove, (_event, x: number, y: number) => {
-    if (routerWindow && !routerWindow.isDestroyed() && Number.isFinite(x) && Number.isFinite(y)) routerWindow.setPosition(Math.round(x), Math.round(y))
+  // While it is being dragged out, the window follows the mouse from here,
+  // every few milliseconds, reading the cursor itself: smooth whatever rate
+  // the editor's pointer events and their messages arrive at.
+  ipcMain.on(WINDOW_IPC.routerFollow, (_event, dx: number, dy: number) => {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return
+    followMouse(dx, dy)
+  })
+  ipcMain.on(WINDOW_IPC.routerDrop, () => {
+    stopFollowing()
+    const win = routerWindow
+    if (!win || win.isDestroyed()) return
+    if (win.isVisible()) win.focus()
+    else win.once('ready-to-show', () => !win.isDestroyed() && win.focus())
   })
   ipcMain.handle(WINDOW_IPC.routerFocus, () => {
     if (!routerWindow || routerWindow.isDestroyed()) return false
