@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { GeminiKeySnapshot, GeminiKeyState } from './geminiKeyPool'
 
 /** The Router's "Brain" view: a glowing AI brain in the middle of the screen,
@@ -202,14 +202,54 @@ function brainArtShape(cx: number, cy: number, rx: number, ry: number, chip: num
 
 /** The brain as in the Router's picture, drawn at (cx, cy), rx wide each
  * side. `id` keeps its gradients apart from another brain on the page;
- * `flash` changing makes it light up once (an answer came in). */
-export function BrainArt({ cx, cy, rx, id, flash = 0 }: { cx: number; cy: number; rx: number; id: string; flash?: number }): JSX.Element {
+ * `flash` changing makes it light up once (an answer came in).
+ *
+ * `part` splits it in two for speed: 'still' is everything that does not
+ * move (hundreds of folds, blurred light) and 'live' the energy runs and the
+ * flash. Put in SVGs of their own, the still one is painted once and kept,
+ * instead of again on every frame of the animation beside it. Each part
+ * needs its own `id`. */
+function BrainArtImpl({ cx, cy, rx, id, flash = 0, part = 'all' }: { cx: number; cy: number; rx: number; id: string; flash?: number; part?: 'all' | 'still' | 'live' }): JSX.Element {
   // Rounder than the plain outline: the picture's brain is a tall one.
   const ry = rx * 0.86
   const chip = rx * 0.3
   const art = useMemo(() => brainArtShape(cx, cy, rx, ry, chip), [cx, cy, rx, ry, chip])
   const ref = (name: string): string => `url(#${id}-${name})`
   const w = Math.max(0.6, rx / 160)
+  const runs = (
+    <>
+      {/* The moving runs carry no blur filter (it would be worked out
+          again every frame): a wide faint stroke under each is its glow. */}
+      <g className="grt-ba-veins" fill="none" stroke="#9fdcff" strokeOpacity={0.35} strokeWidth={6 * w} strokeLinecap="round">
+        {art.veins.map((d, i) => (
+          <path key={i} d={d} pathLength={1000} style={{ animationDelay: `${-i * 0.45}s` }} />
+        ))}
+      </g>
+      <g className="grt-ba-veins" fill="none" stroke="#eef9ff" strokeWidth={2 * w} strokeLinecap="round">
+        {art.veins.map((d, i) => (
+          <path key={i} d={d} pathLength={1000} style={{ animationDelay: `${-i * 0.45}s` }} />
+        ))}
+      </g>
+    </>
+  )
+  const flashEllipse = flash > 0 && <ellipse key={`flash-${flash}`} className="grt-brain-flash" cx={cx} cy={cy} rx={rx * 1.1} ry={ry * 1.1} filter={ref('bloom')} />
+  if (part === 'live') {
+    return (
+      <g className="grt-ba">
+        <defs>
+          <filter id={`${id}-bloom`} x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation={rx * 0.06} />
+          </filter>
+          <clipPath id={`${id}-clip`}>
+            <path d={art.outline} />
+          </clipPath>
+        </defs>
+        <g clipPath={ref('clip')}>{runs}</g>
+        {flashEllipse}
+      </g>
+    )
+  }
+  const still = part === 'still'
   return (
     <g className="grt-ba">
       <defs>
@@ -249,7 +289,7 @@ export function BrainArt({ cx, cy, rx, id, flash = 0 }: { cx: number; cy: number
         </clipPath>
       </defs>
 
-      <ellipse className="grt-brain-halo" cx={cx} cy={cy} rx={rx * 1.6} ry={ry * 1.6} fill={ref('halo')} />
+      <ellipse className={still ? undefined : 'grt-brain-halo'} cx={cx} cy={cy} rx={rx * 1.6} ry={ry * 1.6} fill={ref('halo')} />
       <path d={art.stem} fill="none" stroke="#6b8cff" strokeOpacity={0.4} strokeWidth={rx * 0.075} strokeLinecap="round" />
       <path d={art.stem} fill="none" stroke="#bfe0ff" strokeOpacity={0.55} strokeWidth={1.2 * w} transform={`translate(${-rx * 0.02} 0)`} />
 
@@ -281,18 +321,7 @@ export function BrainArt({ cx, cy, rx, id, flash = 0 }: { cx: number; cy: number
             <path key={i} d={d} />
           ))}
         </g>
-        {/* The moving runs carry no blur filter (it would be worked out
-            again every frame): a wide faint stroke under each is its glow. */}
-        <g className="grt-ba-veins" fill="none" stroke="#9fdcff" strokeOpacity={0.35} strokeWidth={6 * w} strokeLinecap="round">
-          {art.veins.map((d, i) => (
-            <path key={i} d={d} pathLength={1000} style={{ animationDelay: `${-i * 0.45}s` }} />
-          ))}
-        </g>
-        <g className="grt-ba-veins" fill="none" stroke="#eef9ff" strokeWidth={2 * w} strokeLinecap="round">
-          {art.veins.map((d, i) => (
-            <path key={i} d={d} pathLength={1000} style={{ animationDelay: `${-i * 0.45}s` }} />
-          ))}
-        </g>
+        {!still && runs}
         <g fill="none" stroke="#9fe6ff" strokeWidth={1.3 * w} strokeLinejoin="round" filter={ref('glow')} opacity={0.9}>
           {art.traces.map((t, i) => (
             <path key={i} d={t.d} />
@@ -314,7 +343,7 @@ export function BrainArt({ cx, cy, rx, id, flash = 0 }: { cx: number; cy: number
       </g>
 
       <path d={art.outline} fill="none" stroke="#a9c8ff" strokeWidth={1.6 * w} strokeOpacity={0.85} filter={ref('glow')} />
-      {flash > 0 && <ellipse key={`flash-${flash}`} className="grt-brain-flash" cx={cx} cy={cy} rx={rx * 1.1} ry={ry * 1.1} filter={ref('bloom')} />}
+      {!still && flashEllipse}
 
       {/* The AI chip. */}
       <g className="grt-chip" filter={ref('glow')}>
@@ -335,6 +364,10 @@ export function BrainArt({ cx, cy, rx, id, flash = 0 }: { cx: number; cy: number
     </g>
   )
 }
+
+/** Drawn again only when its place, size or flash changes: the Router's
+ * status, read every second, leaves it alone. */
+export const BrainArt = memo(BrainArtImpl)
 
 interface Trace {
   d: string
@@ -490,8 +523,16 @@ export function RouterBrain({ keys, answered, selected, onSelect }: { keys: Gemi
           <ellipse className="grt-ring-core" cx={cx} cy={platformY} rx={rx * 0.3} ry={rx * 0.06} />
         </g>
 
-        {/* The brain. */}
-        <BrainArt cx={cx} cy={cy} rx={rx} id="grt-ba" flash={answered} />
+      </svg>
+
+      {/* The brain, still parts: an SVG (and layer) of its own, painted once. */}
+      <svg className="grt-brain-still" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden>
+        <BrainArt cx={cx} cy={cy} rx={rx} id="grt-ba" part="still" />
+      </svg>
+
+      {/* Over it: the energy in the brain, the flash, and the key nodes. */}
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden={keys.length === 0}>
+        <BrainArt cx={cx} cy={cy} rx={rx} id="grt-ba-live" part="live" flash={answered} />
 
         {/* Key nodes at the outer ends. */}
         {keys.map((key, i) => {

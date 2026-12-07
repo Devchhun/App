@@ -162,6 +162,9 @@
    The AI brain fed by the keys (geminiRouterBrain.tsx): circuit lines in
    blue and violet, energy running along them into the brain. */
 .grt-brain { cursor: default; background: #03040d; }
+/* The brain's still parts on a compositor layer of their own: the moving
+   lines around and over it do not make it be painted again. */
+.grt-brain-still { pointer-events: none; will-change: transform; }
 .grt-brain-floor line { stroke: rgba(110, 140, 255, 0.07); stroke-width: 1; }
 .grt-trace { pointer-events: none; }
 .grt-trace-line { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke: rgba(92, 150, 255, 0.55); }

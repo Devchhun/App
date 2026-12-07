@@ -126,7 +126,15 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
       window.api.windowControls.followRouterWindow(d.dx, d.dy)
       return
     }
-    setBox(fitFloat({ ...boxRef.current, x: e.clientX - d.dx, y: e.clientY - d.dy }))
+    // Moved straight on the element: a React update per pointer move would
+    // draw the whole Router (its brain is hundreds of paths) again each time.
+    const next = fitFloat({ ...boxRef.current, x: e.clientX - d.dx, y: e.clientY - d.dy })
+    boxRef.current = next
+    const el = frame.current
+    if (el) {
+      el.style.left = `${next.x}px`
+      el.style.top = `${next.y}px`
+    }
   }
   const up = (): void => {
     if (!drag.current) return
@@ -136,6 +144,7 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
       onClose()
       return
     }
+    setBox(boxRef.current)
     keep(boxRef.current)
   }
 

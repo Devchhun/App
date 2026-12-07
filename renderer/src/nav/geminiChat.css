@@ -75,6 +75,7 @@
   background-position: center, center, center, center;
 }
 .grc-brain { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.grc-brain-still { will-change: transform; }
 .grc-wires { position: absolute; inset: 0; pointer-events: none; }
 .grc-wire { fill: none; stroke: rgba(167, 139, 250, 0.32); stroke-width: 1.6; }
 .grc-wire.is-on { stroke: url(#grc-wire-on); stroke-width: 2.4; stroke-dasharray: 6 10; filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.8)); animation: grc-flow 1.2s linear infinite; }

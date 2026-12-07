@@ -432,8 +432,12 @@ export function GeminiChatPanel({ onClose, embedded = false, fill = false }: { o
           )}
         </div>
 
+        {/* Still and moving parts in SVGs of their own (see BrainArt). */}
+        <svg className="grc-brain grc-brain-still" width={stageWidth} height={stageHeight} aria-hidden>
+          <BrainArt cx={hub.x} cy={hub.y} rx={hubRx} id="grc-ba" part="still" />
+        </svg>
         <svg className="grc-brain" width={stageWidth} height={stageHeight} aria-hidden>
-          <BrainArt cx={hub.x} cy={hub.y} rx={hubRx} id="grc-ba" />
+          <BrainArt cx={hub.x} cy={hub.y} rx={hubRx} id="grc-ba-live" part="live" />
         </svg>
         <div className="grc-hub-label" style={{ left: hub.x - 80, top: labelY }}>
           <strong>Router</strong>
