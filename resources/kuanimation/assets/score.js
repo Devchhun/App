@@ -4,6 +4,9 @@
 // effects the animator listed per scene:
 //   scene.sfx = [[lineIndex, secondsAfterLineStart, kind], ...]
 // kinds: pop thud whoosh chime sparkle drip splash thunder bird cheer magic step knock bell
+// and, recorded (sfx-bank.js): boing squeak horn laugh evillaugh applause crowd door creak page coins
+// slash unsheathe punch clang glass dog cat fire phone camera engine gulp bubble squish horse swish click rain
+// (step splash thunder bird are recorded too when the bank is loaded).
 // Everything is synthesised with Web Audio and seeded (hash), so a film's
 // sound is the same every render, and there is nothing licensed in it.
 
@@ -71,7 +74,7 @@ function score(ac, t0, dest) {
     triumph: {root: 62, scale: MAJOR, chords: [[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 7]], beat: .36, busy: .85, pad: .018, pluck: .055},
   };
   const moodOf = (sc) => (sc && typeof sc.mood === 'string' ? sc.mood : 'warm');
-  const profileFor = (mood) => ({storm: 'tense', dust: 'tense', fire: 'tense', red: 'tense', night: 'night', sea: 'calm', green: 'calm', forest: 'calm', paper: 'calm', stone: 'calm', gold: 'triumph', saffron: 'triumph'})[mood] || 'bright';
+  const profileFor = (mood) => ({storm: 'tense', dust: 'tense', fire: 'tense', red: 'tense', night: 'night', rain: 'night', sea: 'calm', green: 'calm', forest: 'calm', paper: 'calm', stone: 'calm', nature: 'calm', indoor: 'calm', sunset: 'calm', gold: 'triumph', saffron: 'triumph'})[mood] || 'bright';
 
   let seed = 1;
   for (const part of parts) {
@@ -99,7 +102,7 @@ function score(ac, t0, dest) {
       }
     }
     // weather under stormy scenes
-    if (!isEnd && moodOf(part.sc) === 'storm') rain(s0 + .3, part.dur - .6, .025);
+    if (!isEnd && (moodOf(part.sc) === 'storm' || moodOf(part.sc) === 'rain')) rain(s0 + .3, part.dur - .6, .025);
     if (isEnd) { pluck(s0 + .4, prof.root + 12, .06); pluck(s0 + .9, prof.root + 16, .05); pluck(s0 + 1.4, prof.root + 19, .05); pluck(s0 + 2.2, prof.root + 24, .06); }
   }
 
@@ -130,6 +133,18 @@ function score(ac, t0, dest) {
     knock: (t) => { sweep(t, 300, 120, .08, .12); sweep(t + .18, 300, 120, .08, .12); },
     bell: (t) => { osc('sine', hz(76), t, 2.5, .06, .004, sfxBus); osc('sine', hz(76) * 2.76, t, 1.2, .02, .004, sfxBus); },
   };
+  // Recorded effects (sfx-bank.js, decoded before the score is rendered): a
+  // kind with a recording plays it, the rest stay synthesised.
+  const BANK = (typeof window !== 'undefined' && window.SFX_BUFFERS) || {};
+  const BANK_GAIN = {step: .55, applause: .5, crowd: .4, rain: .45, fire: .5, bird: .45, thunder: .7, laugh: .55, evillaugh: .6};
+  const recorded = (kind, t) => {
+    if (t < 0 || t > END) return false;
+    const buf = BANK[kind]; if (!buf) return false;
+    const src = ac.createBufferSource(), g = ac.createGain();
+    src.buffer = buf; g.gain.value = BANK_GAIN[kind] ?? .65;
+    src.connect(g); g.connect(sfxBus); src.start(t0 + t);
+    return true;
+  };
   for (const part of parts) {
     if (!part.sc || !Array.isArray(part.sc.sfx)) continue;
     const lines = part.p.S ? part.p.S.lines : [];
@@ -137,9 +152,10 @@ function score(ac, t0, dest) {
       if (!Array.isArray(item)) continue;
       const [line, offset, kind] = item;
       const fx = FX[kind];
-      if (!fx) continue;
+      if (!fx && !BANK[kind]) continue;
       const lineStart = lines.length ? lines[Math.max(0, Math.min(lines.length - 1, line | 0))].t0 : (line | 0) * 2;
-      fx(part.start + lineStart + (+offset || 0));
+      const at = part.start + lineStart + (+offset || 0);
+      if (!recorded(kind, at) && fx) fx(at);
     }
   }
 }

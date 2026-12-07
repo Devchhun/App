@@ -2,6 +2,7 @@
 // L2..., earlier lines for consistent names) and reading the answer back.
 // Used by the desktop's geminiTranslationService and by the Android app.
 import type { TranslationResult } from './translation'
+import { glossaryPromptSection, type GlossaryEntry } from './translationGlossary'
 
 /** One line to translate. */
 export interface SegmentInput {
@@ -34,25 +35,27 @@ export interface TranslatedPair { source: string; translated: string }
 
 /** Lines go out under short keys (L1, L2, …) rather than the app's segment
  * ids: shorter to echo back, and a key the model mangles simply fails to
- * match instead of landing on the wrong subtitle. */
-export function buildGeminiTranslatePrompt(batch: SegmentInput[], targetLanguage: string, context: TranslatedPair[]): string {
+ * match instead of landing on the wrong subtitle.
+ * `glossary`: the user's names-and-terms list (shared/translationGlossary.ts). */
+export function buildGeminiTranslatePrompt(batch: SegmentInput[], targetLanguage: string, context: TranslatedPair[], glossary: GlossaryEntry[] = []): string {
   const lines = batch.map((segment, index) => `L${index + 1}\t${segment.text.replace(/\s+/g, ' ').trim()}`).join('\n')
   const earlier = context.length
     ? context.map((pair) => `${pair.source.replace(/\s+/g, ' ').trim()}  =>  ${pair.translated}`).join('\n')
     : '(none -- this is the start of the video)'
+  const terms = glossaryPromptSection(glossary, targetLanguage)
   return `Translate these subtitle lines into natural spoken ${targetLanguage} for a voice-over dub of the same video.
 
 RULES:
 - Return exactly one entry per input key, using the same key. Never merge, split, skip, reorder, or add lines -- each line is timed to the video and will be spoken in its own slot.
 - Keep the meaning, tone and register of each line: a shout stays a shout, a question stays a question, a threat stays a threat. Write what a ${targetLanguage} speaker would really say, not a word-for-word gloss.
 - Keep each line short and speakable, close to the length of the original, so it fits the same time slot.
-- Write person and place names in ${targetLanguage} script and spell each one the same way every time -- follow the earlier translations below.
-- Output only the translation: no notes, explanations, original text, parentheses, quotation marks you were not given, or romanization.
+- Write person and place names in ${targetLanguage} script and spell each one the same way every time -- ${terms ? 'use the NAMES AND TERMS list below first, then ' : ''}follow the earlier translations below.
+- Output only the translation: no notes, explanations, original text, parentheses, quotation marks you were not given, or romanization.${/^(khmer|thai|chinese)$/i.test(targetLanguage) ? `\n- Leave no English or other Latin-script words: every name and term, including ones not in any list, is written in ${targetLanguage} script (names sounded out, terms translated).` : ''}
 - An interjection or sound ("Ah!", "Hmm") becomes the natural ${targetLanguage} equivalent.
 - The lines are consecutive dialogue from one video; use neighbouring lines to resolve who is being addressed and what a short line means.
 - Some lines were read off the picture by OCR and may have a wrongly read character or two (a look-alike character, a stray letter or symbol). Where a line makes no sense as written, work out from its neighbours which word was meant and translate that; never translate the mistake literally, and never mention it.
 
-EARLIER LINES AND THEIR TRANSLATIONS (for consistent names and terms; do not translate these again):
+${terms ? `${terms}\n\n` : ''}EARLIER LINES AND THEIR TRANSLATIONS (for consistent names and terms; do not translate these again):
 ${earlier}
 
 LINES TO TRANSLATE (key<TAB>text):

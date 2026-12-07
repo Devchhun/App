@@ -13,8 +13,10 @@
 <script src="fx.js"></script>
 <script src="chibi.js"></script>
 <script src="director.js"></script>
+<script src="stickman.js"></script>
 <script src="voice.js" onerror="window.VOICE=[]"></script>
 <script src="scenes.js"></script>
+<script src="sfx-bank.js" onerror="/* optional: synthesised effects only */"></script>
 <script src="score.js" onerror="/* optional: no score */"></script>
 <script>
 'use strict';
@@ -26,6 +28,7 @@ Storytelling:       action (default: players act it out, unseen voice-over + sub
 Style:              pencil (default: 2D pencil sketch, graphite + coloured pencil on paper)
                     | wash (watercolour landscape, indigo rain at night) | haze (hazy painted forests)
                     | paper (Paper Diorama) | marker (felt-tip + curtains)
+                    | stick (stickman line art) | stickcolor (stickman colour) | board (stickman whiteboard)
 Frame:              stage (the style's frame and ground, default) | full (full-bleed pictures)
 Voice-over:         tts_gemini.py (voice, style) | tts_edge.py (voice) | none (captions only)
 Duration target:    (comes from the lines + holds; check after the first render)

@@ -30,6 +30,12 @@ describe('batchPrompt', () => {
     expect(prompt).toContain('Name a character only when')
     expect(prompt).toContain('A picture with no one in it')
     expect(prompt).toContain('publisher')
+    // Still printed pages, read from their words: no guessing, no padding.
+    expect(prompt).toContain('NOT a video')
+    expect(prompt).toContain('NO GUESSING')
+    expect(prompt).toContain('every word written in it')
+    expect(prompt).toContain('never padding')
+    expect(prompt).not.toContain('Build the tension')
   })
 
   it('carries a long video from chapter to chapter without new openings or goodbyes', () => {
@@ -39,6 +45,13 @@ describe('batchPrompt', () => {
     expect(middle).toContain('cover of the comic again')
     expect(middle).not.toContain('opens the video')
     expect(middle).not.toContain('wants the next episode')
+    expect(middle).not.toContain('NEW EPISODE')
+    // A new episode of a series made before: a short reminder, then on.
+    const next = batchPrompt('km', '', 'Mo woke up on Blue Star.', 0, 30, 30, 1, { previously: true })
+    expect(next).toContain('NEW EPISODE')
+    expect(next).toContain('adding nothing to it')
+    expect(next).not.toContain('opens the video')
+    expect(next).toContain('WHOLE story so far')
   })
 })
 

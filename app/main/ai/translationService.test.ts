@@ -4,6 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { TranscriptSegment } from '@shared/transcription'
 import type { TranslationResult } from '@shared/translation'
+import type { GlossaryEntry } from '@shared/translationGlossary'
+import { writeFile } from 'fs/promises'
 
 let userDataDir: string
 
@@ -12,7 +14,7 @@ vi.mock('electron', () => ({
 }))
 
 const translateSegmentsMock = vi.fn<
-  (apiKey: string, segments: { segmentId: string; text: string }[], targetLanguage: string, signal: AbortSignal) => Promise<TranslationResult[]>
+  (apiKey: string, segments: { segmentId: string; text: string }[], targetLanguage: string, signal: AbortSignal, glossary?: GlossaryEntry[]) => Promise<TranslationResult[]>
 >()
 
 vi.mock('./providers/AnthropicProvider', () => ({
@@ -36,7 +38,7 @@ vi.mock('./geminiApiKeyStore', () => ({
   hasGeminiApiKey: vi.fn(async () => geminiKeySaved)
 }))
 
-const geminiTranslateMock = vi.fn<(segments: { segmentId: string; text: string }[], targetLanguage: string, signal: AbortSignal) => Promise<TranslationResult[]>>()
+const geminiTranslateMock = vi.fn<(segments: { segmentId: string; text: string }[], targetLanguage: string, signal: AbortSignal, glossary?: GlossaryEntry[]) => Promise<TranslationResult[]>>()
 vi.mock('./geminiTranslationService', () => ({
   GEMINI_TRANSLATION_MODEL: 'gemini-2.5-flash',
   translateSegmentsWithGemini: (...args: Parameters<typeof geminiTranslateMock>) => geminiTranslateMock(...args)
@@ -85,7 +87,7 @@ describe('choosing the translation service', () => {
     const result = await translateSubtitles('req-g', [makeSegment('a', 'Hello')], 'Khmer')
 
     expect(result.translations).toEqual([{ segmentId: 'a', translated: 'សួស្តី' }])
-    expect(geminiTranslateMock).toHaveBeenCalledWith([{ segmentId: 'a', text: 'Hello' }], 'Khmer', expect.any(AbortSignal))
+    expect(geminiTranslateMock).toHaveBeenCalledWith([{ segmentId: 'a', text: 'Hello' }], 'Khmer', expect.any(AbortSignal), [])
     expect(translateSegmentsMock).not.toHaveBeenCalled()
   })
 
@@ -110,7 +112,21 @@ describe('translateSubtitles', () => {
 
     expect(result.translations).toEqual([{ segmentId: 'a', translated: 'សួស្តី' }])
     expect(result.missingSegmentIds).toEqual([])
-    expect(translateSegmentsMock).toHaveBeenCalledWith('test-api-key', [{ segmentId: 'a', text: 'Hello' }], 'Khmer', expect.any(AbortSignal))
+    expect(translateSegmentsMock).toHaveBeenCalledWith('test-api-key', [{ segmentId: 'a', text: 'Hello' }], 'Khmer', expect.any(AbortSignal), [])
+  })
+
+  it("follows the user's names-and-terms list: passed to the service, and the result fixed by it", async () => {
+    await writeFile(join(userDataDir, 'translation-glossary.txt'), 'Wang Lin = វ៉ាងលីន\nទេវបុរាណ = ព្រះបុរាណ\n', 'utf8')
+    translateSegmentsMock.mockResolvedValue([{ segmentId: 'a', translated: 'Wang Lin ជាទេវបុរាណ' }])
+    const { translateSubtitles } = await import('./translationService')
+
+    const result = await translateSubtitles('req-g', [makeSegment('a', '王林是古神')], 'Khmer')
+
+    expect(result.translations).toEqual([{ segmentId: 'a', translated: 'វ៉ាងលីន ជាព្រះបុរាណ' }])
+    expect(translateSegmentsMock.mock.calls[0][4]).toEqual([
+      { from: 'Wang Lin', to: 'វ៉ាងលីន' },
+      { from: 'ទេវបុរាណ', to: 'ព្រះបុរាណ' }
+    ])
   })
 
   it('reports segment ids the provider did not return a translation for', async () => {

@@ -685,6 +685,9 @@ export interface ProjectSummary {
   mediaCount: number
   /** app-media:// URL of the first video's cached thumbnail, when it has one. */
   thumbnailUrl?: string
+  /** app-media:// URL of the first video (its proxy when it has one) --
+   * the Home banner plays it silently behind the project's name. */
+  previewVideoUrl?: string
   /** The project file's own size on disk. */
   sizeBytes: number
 }

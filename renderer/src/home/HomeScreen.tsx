@@ -4,9 +4,10 @@ import { useProject } from '../project/ProjectContext'
 import { useConfirm } from '../ui/ConfirmDialog'
 import { useTheme } from '../nav/ThemeContext'
 import { WindowControls } from '../nav/Titlebar'
-import { SparkleIcon, PlusIcon, TrashIcon, GridViewIcon, ListViewIcon, MenuDotsIcon, SunIcon, MoonIcon, SettingsIcon, VideoTrackIcon } from '../nav/icons'
+import { SparkleIcon, PlusIcon, TrashIcon, GridViewIcon, ListViewIcon, MenuDotsIcon, SunIcon, MoonIcon, SettingsIcon, VideoTrackIcon, HamburgerIcon } from '../nav/icons'
 import { useUiState } from '../nav/UiStateContext'
 import { markHomeSeen } from './homeSession'
+import { HomeHero } from './HomeHero'
 
 /** The screen the app opens on: a big "Create project" and every project
  * on this machine, newest edit first -- the CapCut home, in this app's
@@ -38,6 +39,12 @@ function formatEdited(iso: string): string {
   return new Date(iso).toLocaleDateString()
 }
 
+function formatSize(bytes: number): string {
+  if (!(bytes > 0)) return ''
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`
+}
+
 type View = 'projects' | 'trash'
 type Layout = 'grid' | 'list'
 
@@ -60,6 +67,9 @@ export function HomeScreen(): JSX.Element {
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  /** The side menu (Home, Trash, Continue editing) is hidden until the
+   * menu button opens it; it slides out over the page. */
+  const [menuOpen, setMenuOpen] = useState(false)
   /** Select mode: a click ticks a card instead of opening it, and the
    * header acts on every ticked project at once. */
   const [selecting, setSelecting] = useState(false)
@@ -83,6 +93,15 @@ export function HomeScreen(): JSX.Element {
     if (renaming) renameInputRef.current?.select()
   }, [renaming])
 
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menuOpen])
+
   // Any click outside a card menu closes it.
   useEffect(() => {
     if (!menuFor) return
@@ -105,6 +124,10 @@ export function HomeScreen(): JSX.Element {
     const q = search.trim().toLowerCase()
     return q ? source.filter((p) => p.name.toLowerCase().includes(q)) : source
   }, [view, projects, trashed, search])
+
+  /** The banner: the latest projects that have something to show. */
+  const heroProjects = useMemo(() => (projects ?? []).filter((p) => p.clipCount > 0 && (p.thumbnailUrl || p.previewVideoUrl)).slice(0, 7), [projects])
+  const showHero = view === 'projects' && !search.trim() && !selecting && heroProjects.length > 0
 
   /** The open project is in use (and autosave would write it straight
    * back), so it is never part of a batch move to Trash. */
@@ -241,9 +264,22 @@ export function HomeScreen(): JSX.Element {
     await refresh()
   }
 
+  // Grid: posters of the projects that have something in them, then the
+  // empty ones in a smaller row of their own. List and Trash: one list.
+  const homeSections: Array<{ key: string; title: string; small: boolean; items: ProjectSummary[] }> =
+    layout === 'list' || view !== 'projects'
+      ? [{ key: 'all', title: '', small: false, items: shown }]
+      : [
+          { key: 'filled', title: '', small: false, items: shown.filter((p) => p.clipCount > 0) },
+          { key: 'empty', title: 'Empty projects', small: true, items: shown.filter((p) => p.clipCount === 0) }
+        ].filter((section) => section.items.length > 0)
+
   return (
     <div className="home">
       <header className="home-titlebar">
+        <button className={menuOpen ? 'titlebar-icon-button home-menu-button home-menu-button-on' : 'titlebar-icon-button home-menu-button'} title="Menu" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
+          <HamburgerIcon size={18} />
+        </button>
         <span className="titlebar-logo" aria-hidden="true">
           <SparkleIcon size={16} />
         </span>
@@ -259,12 +295,25 @@ export function HomeScreen(): JSX.Element {
       </header>
 
       <div className="home-body">
-        <nav className="home-sidebar">
-          <button className={view === 'projects' ? 'home-nav-item home-nav-item-active' : 'home-nav-item'} onClick={() => setView('projects')}>
+        {menuOpen && <div className="home-sidebar-backdrop" aria-hidden onClick={() => setMenuOpen(false)} />}
+        <nav className={menuOpen ? 'home-sidebar home-sidebar-open' : 'home-sidebar'} aria-hidden={!menuOpen}>
+          <button
+            className={view === 'projects' ? 'home-nav-item home-nav-item-active' : 'home-nav-item'}
+            onClick={() => {
+              setView('projects')
+              setMenuOpen(false)
+            }}
+          >
             <HomeGlyph />
             Home
           </button>
-          <button className={view === 'trash' ? 'home-nav-item home-nav-item-active' : 'home-nav-item'} onClick={() => setView('trash')}>
+          <button
+            className={view === 'trash' ? 'home-nav-item home-nav-item-active' : 'home-nav-item'}
+            onClick={() => {
+              setView('trash')
+              setMenuOpen(false)
+            }}
+          >
             <TrashIcon size={16} />
             Trash
             {trashed.length > 0 && <span className="home-nav-count">{trashed.length}</span>}
@@ -285,7 +334,8 @@ export function HomeScreen(): JSX.Element {
         </nav>
 
         <main className="home-main editor-scroll">
-          {view === 'projects' && (
+          {showHero && <HomeHero projects={heroProjects} currentId={projectId} busy={busy} onOpen={(id) => void openProject(id)} onCreate={() => void createProject()} />}
+          {view === 'projects' && !showHero && (
             <button className="home-create" onClick={() => void createProject()} disabled={busy}>
               <span className="home-create-plus">
                 <PlusIcon size={18} />
@@ -361,8 +411,9 @@ export function HomeScreen(): JSX.Element {
               {view === 'trash' ? 'Trash is empty.' : search ? 'No project matches that search.' : 'No projects yet -- create your first one above.'}
             </div>
           ) : (
-            <div className={layout === 'grid' ? 'home-grid' : 'home-rows'}>
-              {shown.map((p) => {
+            <>
+              {homeSections.map((section) => {
+              const cards = section.items.map((p) => {
                 const current = p.id === projectId && view === 'projects'
                 const isRenaming = renaming?.id === p.id
                 const isTicked = selecting && selected.has(p.id)
@@ -370,7 +421,7 @@ export function HomeScreen(): JSX.Element {
                 return (
                   <div
                     key={p.id}
-                    className={['home-card', current ? 'home-card-current' : '', view === 'trash' ? 'home-card-trashed' : '', selecting ? 'home-card-selecting' : '', isTicked ? 'home-card-ticked' : '', selecting && current ? 'home-card-locked' : ''].filter(Boolean).join(' ')}
+                    className={['home-card', p.clipCount === 0 ? 'home-card-empty' : '', current ? 'home-card-current' : '', view === 'trash' ? 'home-card-trashed' : '', selecting ? 'home-card-selecting' : '', isTicked ? 'home-card-ticked' : '', selecting && current ? 'home-card-locked' : ''].filter(Boolean).join(' ')}
                     role="button"
                     tabIndex={0}
                     aria-pressed={selecting ? isTicked : undefined}
@@ -392,7 +443,7 @@ export function HomeScreen(): JSX.Element {
                   >
                     <div className="home-card-thumb">
                       {canTick && <span className={isTicked ? 'home-card-tick home-card-tick-on' : 'home-card-tick'} aria-hidden />}
-                      {p.thumbnailUrl ? <img src={p.thumbnailUrl} alt="" draggable={false} /> : <span className="home-card-thumb-empty" aria-hidden />}
+                      {p.thumbnailUrl ? <img src={p.thumbnailUrl} alt="" draggable={false} /> : <span className="home-card-thumb-empty" aria-hidden>{p.clipCount === 0 ? 'Empty' : ''}</span>}
                       {p.durationSeconds > 0 && <span className="home-card-duration">{formatDuration(p.durationSeconds)}</span>}
                       {current && <span className="home-card-open-badge">Open</span>}
                     </div>
@@ -416,9 +467,17 @@ export function HomeScreen(): JSX.Element {
                         </div>
                       )}
                       <div className="home-card-meta">
-                        {p.clipCount} {p.clipCount === 1 ? 'clip' : 'clips'} · {formatEdited(p.updatedAt)}
+                        {p.clipCount} {p.clipCount === 1 ? 'clip' : 'clips'}
+                        <span className="home-card-meta-edited"> · {formatEdited(p.updatedAt)}</span>
                       </div>
                     </div>
+                    {layout === 'list' && (
+                      <>
+                        <span className="home-card-col">{p.durationSeconds > 0 ? formatDuration(p.durationSeconds) : '—'}</span>
+                        <span className="home-card-col">{formatEdited(p.updatedAt)}</span>
+                        <span className="home-card-col">{formatSize(p.sizeBytes) || '—'}</span>
+                      </>
+                    )}
                     {selecting ? null : view === 'projects' ? (
                       <div className="home-card-menu-wrap" onPointerDown={(e) => e.stopPropagation()}>
                         <button
@@ -465,8 +524,25 @@ export function HomeScreen(): JSX.Element {
                     )}
                   </div>
                 )
+              })
+              return layout === 'list' ? (
+                <div key={section.key} className="home-rows">
+                  <div className="home-rows-head" aria-hidden>
+                    <span className="home-rows-head-name">Name</span>
+                    <span className="home-card-col">Length</span>
+                    <span className="home-card-col">Edited</span>
+                    <span className="home-card-col">Size</span>
+                    <span className="home-rows-head-menu" />
+                  </div>
+                  {cards}
+                </div>
+              ) : (
+                <PosterStrip key={section.key} title={section.title} small={section.small}>
+                  {cards}
+                </PosterStrip>
+              )
               })}
-            </div>
+            </>
           )}
         </main>
       </div>
@@ -479,5 +555,57 @@ function HomeGlyph(): JSX.Element {
     <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 9.5 10 3l7 6.5V17a1 1 0 0 1-1 1h-4v-5H8v5H4a1 1 0 0 1-1-1z" />
     </svg>
+  )
+}
+
+/** One row of project posters that scrolls sideways (the streaming-home
+ * row), with arrows at its ends while there is more to see that way. */
+function PosterStrip({ title, small, children }: { title: string; small: boolean; children: React.ReactNode }): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ left: false, right: false })
+  const measure = useCallback(() => {
+    const el = ref.current
+    if (!el) return
+    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
+  }, [])
+  useEffect(() => {
+    measure()
+    const el = ref.current
+    if (!el) return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [measure, children])
+  const page = (direction: number): void => {
+    const el = ref.current
+    if (el) el.scrollBy({ left: direction * el.clientWidth * 0.85, behavior: 'smooth' })
+  }
+  return (
+    <section className={small ? 'home-strip-wrap home-strip-wrap-small' : 'home-strip-wrap'}>
+      {title && (
+        <div className="home-strip-head">
+          <h3 className="home-strip-title">{title}</h3>
+        </div>
+      )}
+      <div className="home-strip-frame">
+        <div ref={ref} className="home-strip" onScroll={measure}>
+          {children}
+        </div>
+        {edges.left && (
+          <button className="home-strip-arrow home-strip-arrow-left" aria-label="Scroll left" onClick={() => page(-1)}>
+            <svg width={18} height={18} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ transform: 'scaleX(-1)' }}>
+              <path d="m7.5 4 6 6-6 6" />
+            </svg>
+          </button>
+        )}
+        {edges.right && (
+          <button className="home-strip-arrow home-strip-arrow-right" aria-label="Scroll right" onClick={() => page(1)}>
+            <svg width={18} height={18} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="m7.5 4 6 6-6 6" />
+            </svg>
+          </button>
+        )}
+      </div>
+    </section>
   )
 }

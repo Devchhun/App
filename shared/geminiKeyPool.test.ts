@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isBusyModelError } from './geminiModels'
-import { GeminiKeyPool, isPerMinuteQuotaError, isRefusedKeyError, maskGeminiKey, mergeGeminiKeys, parseGeminiKeys } from './geminiKeyPool'
+import { GeminiKeyPool, isPerMinuteQuotaError, isRefusedKeyError, maskGeminiKey, mergeGeminiKeys, parseGeminiKeys, refusalReason } from './geminiKeyPool'
 
 const A = 'AQ.keyAAAAAAAAAAAAAAAAAAAAAAAA'
 const B = 'AIzaSyBBBBBBBBBBBBBBBBBBBBBBBB-_'
@@ -109,5 +109,21 @@ describe('GeminiKeyPool', () => {
     p.setKeys([A, B])
     expect(p.order()).toEqual([A])
     expect(p.backAt(B)).not.toBeNull()
+  })
+  it('says why Google refused a key and shows it until the key is back', () => {
+    const noFreeTier = '{"error":{"code":403,"message":"The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing.","status":"PERMISSION_DENIED"}}'
+    expect(refusalReason(noFreeTier)).toMatch(/^No free tier/)
+    expect(refusalReason('{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","details":[{"reason":"API_KEY_INVALID"}]}}')).toMatch(/^Key not valid/)
+    expect(refusalReason('{"error":{"code":403,"message":"Method does not allow unregistered callers for AIzaSyXXXXXXXXXXXXXXXX","status":"PERMISSION_DENIED"}}')).not.toContain('AIzaSy')
+    let now = 1000
+    const pool = new GeminiKeyPool(() => now)
+    pool.setKeys([B])
+    pool.markOut(B, 60_000, 'refused', refusalReason(noFreeTier))
+    expect(pool.refusedNote(B)).toMatch(/^No free tier/)
+    expect(pool.snapshot().keys[0].note).toMatch(/^No free tier/)
+    expect(pool.snapshot().events[0].text).toMatch(/^No free tier/)
+    now += 61_000
+    expect(pool.refusedNote(B)).toBeNull()
+    expect(pool.snapshot().keys[0].note).toBeUndefined()
   })
 })

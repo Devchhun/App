@@ -1,3 +1,4 @@
+import { GEMINI_CHAT_IPC, type GeminiChatAccount } from '@shared/geminiChat'
 import type { LogoTemplate, RemoveBackgroundProgress, RemoveBackgroundResult } from '@shared/media'
 import { KIRI_IPC, type KiriCloneResult, type KiriListResult } from '@shared/kiriTts'
 import type { CastScanLine, CastScanProgress, CastScanRequest, CastScanResult } from '@shared/cast'
@@ -49,7 +50,7 @@ import type { CrashReport } from '@shared/crash'
 import { NARRATION_IPC } from '@shared/narration'
 import type { DetectSpeakerResult, NarrationOptimizationSettings } from '@shared/narration'
 import { DUBBING_IPC, type RefitClipAudioResult, type PrepareReferenceClipResult, type VoxCpmDevice } from '@shared/dubbing'
-import type { ValidateVoxCpmInstallResult, DubbingGenerationRequest, DubbingGenerationProgressEvent, AnalyzePerformanceLine, AnalyzePerformanceResult } from '@shared/dubbing'
+import type { ValidateVoxCpmInstallResult, VoiceSpacePreviewRequest, DubbingGenerationRequest, DubbingGenerationProgressEvent, AnalyzePerformanceLine, AnalyzePerformanceResult } from '@shared/dubbing'
 import { VIDEO_STORY_NARRATION_IPC, type RegenerateNarrationSceneRequest, type StoryLibrary, type StoryOutlineIpcResult, type StoryOutlineRequest, type StoryScriptRequest, type VideoStoryNarrationIpcResult, type VideoStoryNarrationProgress, type VideoStoryNarrationRequest, type VideoStoryNarrationScene } from '@shared/videoStoryNarration'
 import { VOCAL_REMOVAL_IPC, type RemoveVocalsResult, type SpeechRange, type VocalRemovalProgress } from '@shared/vocalRemoval'
 import { REFRAME_IPC, type ReframeAnalyzeResult, type ReframeProgress } from '@shared/reframe'
@@ -234,7 +235,11 @@ const translationApi = {
   previewTranslation: (segments: TranscriptSegment[]): Promise<CloudRequestPreview> => ipcRenderer.invoke(TRANSLATION_IPC.previewTranslation, segments),
   translateSubtitles: (requestId: string, segments: TranscriptSegment[], targetLanguage: string): Promise<TranslationIpcResult<TranslateSubtitlesResult>> =>
     ipcRenderer.invoke(TRANSLATION_IPC.translateSubtitles, { requestId, segments, targetLanguage }),
-  cancelTranslation: (requestId: string): Promise<boolean> => ipcRenderer.invoke(TRANSLATION_IPC.cancelTranslation, requestId)
+  cancelTranslation: (requestId: string): Promise<boolean> => ipcRenderer.invoke(TRANSLATION_IPC.cancelTranslation, requestId),
+  getGlossary: (): Promise<string> => ipcRenderer.invoke(TRANSLATION_IPC.getGlossary),
+  setGlossary: (text: string): Promise<number> => ipcRenderer.invoke(TRANSLATION_IPC.setGlossary, text),
+  khmerTerms: (phrases: string[], examples: Array<{ phrase: string; lines: string[] }>): Promise<TranslationIpcResult<Array<{ from: string; to: string }>>> =>
+    ipcRenderer.invoke(TRANSLATION_IPC.khmerTerms, { phrases, examples })
 }
 
 type LocalAiIpcResult<T> = { ok: true; data: T } | { ok: false; error: LocalAiError }
@@ -298,7 +303,7 @@ const exportApi = {
     aspectRatio: '16:9' | '9:16' | '1:1',
     options: ExportOptions,
     overlay?: ExportOverlay
-  ): Promise<void> => ipcRenderer.invoke(EXPORT_IPC.startExport, { requestId, sequence, mediaById, aspectRatio, options, overlay }),
+  ): Promise<ExportProgress> => ipcRenderer.invoke(EXPORT_IPC.startExport, { requestId, sequence, mediaById, aspectRatio, options, overlay }),
   cancelExport: (requestId: string): Promise<boolean> => ipcRenderer.invoke(EXPORT_IPC.cancelExport, requestId),
   openOutput: (outputPath: string): Promise<boolean> => ipcRenderer.invoke(EXPORT_IPC.openOutput, outputPath),
   writeTextFile: (dir: string, name: string, extension: string, content: string): Promise<{ ok: true; path: string } | { ok: false; error: string }> =>
@@ -356,6 +361,8 @@ const dubbingApi = {
   detectEchoLines: (args: { originalPath: string; lines: { id: string; startTime: number; endTime: number }[] }): Promise<{ id: string; score: number }[]> =>
     ipcRenderer.invoke(DUBBING_IPC.detectEchoLines, args),
   audioUrl: (filePath: string): Promise<string | null> => ipcRenderer.invoke(DUBBING_IPC.audioUrl, filePath),
+  previewVoiceSpace: (request: VoiceSpacePreviewRequest): Promise<{ ok: true; url: string } | { ok: false; error: string }> =>
+    ipcRenderer.invoke(DUBBING_IPC.previewVoiceSpace, request),
   renderAudioEffect: (jobId: string, inputPath: string, start: number, end: number, filter: string): Promise<{ ok: true; outputPath: string } | { ok: false; error: string }> =>
     ipcRenderer.invoke(DUBBING_IPC.renderAudioEffect, { jobId, inputPath, start, end, filter }),
   detectBurnedSubtitles: (videoPath: string, lineMiddles: number[]): Promise<{ x: number; y: number; w: number; h: number; score: number } | null> =>
@@ -476,6 +483,17 @@ const mangaApi = {
   }
 }
 
+const geminiChatApi = {
+  list: (): Promise<GeminiChatAccount[]> => ipcRenderer.invoke(GEMINI_CHAT_IPC.list),
+  add: (name: string): Promise<GeminiChatAccount[]> => ipcRenderer.invoke(GEMINI_CHAT_IPC.add, name),
+  rename: (id: string, name: string): Promise<GeminiChatAccount[]> => ipcRenderer.invoke(GEMINI_CHAT_IPC.rename, id, name),
+  remove: (id: string): Promise<GeminiChatAccount[]> => ipcRenderer.invoke(GEMINI_CHAT_IPC.remove, id),
+  open: (id: string): Promise<GeminiChatAccount[]> => ipcRenderer.invoke(GEMINI_CHAT_IPC.open, id),
+  openInBrowser: (): Promise<void> => ipcRenderer.invoke(GEMINI_CHAT_IPC.openInBrowser),
+  copyText: (text: string): Promise<void> => ipcRenderer.invoke(GEMINI_CHAT_IPC.copyText, text),
+  pasteText: (): Promise<string> => ipcRenderer.invoke(GEMINI_CHAT_IPC.pasteText)
+}
+
 const api = {
   getAppVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
   media: mediaApi,
@@ -491,6 +509,7 @@ const api = {
   narration: narrationApi,
   dubbing: dubbingApi,
   videoStoryNarration: videoStoryNarrationApi,
+  geminiChat: geminiChatApi,
   aiAnimation: aiAnimationApi,
   manga: mangaApi,
   aiEditing: aiEditingApi,

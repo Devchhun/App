@@ -1,3 +1,4 @@
+import type { GlossaryEntry } from '@shared/translationGlossary'
 import type { CommunicationPurpose, ClaudeErrorKind, ScriptTransformMode } from '@shared/suggestions'
 import type { TranslationResult } from '@shared/translation'
 
@@ -37,8 +38,9 @@ export interface AiProvider {
   /** Rewrites a single visual phrase to be shorter/simpler while preserving meaning. */
   simplifyText(apiKey: string, text: string, signal: AbortSignal): Promise<string>
   /** Translates every segment's text into `targetLanguage` (a plain English
-   * language name, e.g. "Khmer") -- see app/main/ai/translationService.ts. */
-  translateSegments(apiKey: string, segments: SegmentInput[], targetLanguage: string, signal: AbortSignal): Promise<TranslationResult[]>
+   * language name, e.g. "Khmer") -- see app/main/ai/translationService.ts.
+   * `glossary`: the user's names-and-terms list, put in the prompt. */
+  translateSegments(apiKey: string, segments: SegmentInput[], targetLanguage: string, signal: AbortSignal, glossary?: GlossaryEntry[]): Promise<TranslationResult[]>
   /** Rewrites or summarizes a whole recap script, in its own language. */
   transformScript(apiKey: string, text: string, mode: ScriptTransformMode, signal: AbortSignal): Promise<string>
 }

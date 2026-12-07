@@ -16,6 +16,7 @@ import { clipScreenRect, isOnClip } from './clipScreenRect'
 import { setElementLevel } from './audioBoost'
 import { useAiDubber } from '../dubbing/AiDubberContext'
 import { StillFrameExportDialog } from './StillFrameExportDialog'
+import { GeminiRouterFloat } from '../nav/GeminiRouterOverlay'
 import { useProject } from '../project/ProjectContext'
 import { findActiveClips } from '../sequence/sequenceOps'
 import { clipRate, sourceTimeAt, timelineTimeAtSource } from '@shared/clipTiming'
@@ -135,6 +136,7 @@ export function PreviewPlayer(): JSX.Element {
   const videoRef = useRef<HTMLVideoElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const [stageWrapEl, setStageWrapEl] = useState<HTMLDivElement | null>(null)
+  const [routerOpen, setRouterOpen] = useState(false)
   const [isPlaying, setIsPlaying] = useState(false)
   // The user's requested transport state is kept separately from the
   // element's transient paused state. Calling load() for a newly-active
@@ -723,6 +725,7 @@ export function PreviewPlayer(): JSX.Element {
 
   return (
     <div className="preview-player">
+      {routerOpen && <GeminiRouterFloat onClose={() => setRouterOpen(false)} />}
       {stillFrame && <StillFrameExportDialog dataUrl={stillFrame} defaultName={stillDefaultName} onClose={() => setStillFrame(null)} onExport={saveStillFrame} />}
       <div className="preview-header">
         <span className="preview-header-title">Player</span>
@@ -745,6 +748,9 @@ export function PreviewPlayer(): JSX.Element {
             onClick={() => setPreviewMode('source')}
           >
             Source Preview
+          </button>
+          <button className={routerOpen ? 'preview-mode-button preview-mode-button-active' : 'preview-mode-button'} title="Gemini Router -- your keys, and Gemini Chat with your Google accounts, in a window you can move" onClick={() => setRouterOpen((open) => !open)}>
+            Router
           </button>
         </div>
         {/* Quick on/off for the AI Dubber's Subtitle & Blur (as Export burns them in). */}

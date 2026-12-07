@@ -155,6 +155,10 @@ export interface PlannedLine {
   takeNonce?: number
   /** A thought: the finished line gets the inner-voice echo. */
   innerVoice?: boolean
+  /** Spoken from far away. */
+  farVoice?: boolean
+  /** Whispered. */
+  whisperVoice?: boolean
   /** More voices saying the line together with `voiceId`. */
   together?: string[]
 }
@@ -177,6 +181,8 @@ export interface GenerationUnit {
   performance?: LinePerformance
   takeNonce?: number
   innerVoice?: boolean
+  farVoice?: boolean
+  whisperVoice?: boolean
   /** More voices saying the take together with `voiceId` (such a take is
    * always one line). */
   together?: string[]
@@ -225,6 +231,8 @@ export function planGenerationUnits(lines: PlannedLine[], join = true): Generati
       performance: leader.performance,
       takeNonce: leader.takeNonce,
       innerVoice: leader.innerVoice,
+      farVoice: leader.farVoice,
+      whisperVoice: leader.whisperVoice,
       ...(leader.together?.length ? { together: leader.together } : {})
     })
     current = null
@@ -246,6 +254,8 @@ export function planGenerationUnits(lines: PlannedLine[], join = true): Generati
       // A thought and the spoken line beside it are two takes: only one of
       // them gets the echo.
       !!line.innerVoice === !!previous.innerVoice &&
+      !!line.farVoice === !!previous.farVoice &&
+      !!line.whisperVoice === !!previous.whisperVoice &&
       // A line said by several voices together is mixed on its own.
       !line.together?.length &&
       !previous.together?.length &&

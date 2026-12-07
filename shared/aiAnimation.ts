@@ -4,7 +4,12 @@
  * a hidden window draws every frame and ffmpeg packs the MP4. See
  * app/main/animation/kuanimationService.ts. */
 
-export type AnimationStyle = 'pencil' | 'wash' | 'haze' | 'paper' | 'marker'
+export type AnimationStyle = 'pencil' | 'wash' | 'haze' | 'paper' | 'marker' | 'stick' | 'stickcolor' | 'board'
+
+/** The stickman looks (the kit's stickman.js): stick figures on a near
+ * empty page, big handwritten words, recorded sound effects. */
+export const STICK_STYLES: AnimationStyle[] = ['stick', 'stickcolor', 'board']
+export const isStickStyle = (style: AnimationStyle): boolean => STICK_STYLES.includes(style)
 
 /** A story world with its own props, direction and music. */
 export type AnimationGenre = 'general' | 'xianxia'
@@ -22,7 +27,10 @@ export const ANIMATION_STYLES: Array<{ id: AnimationStyle; label: string; hint: 
   { id: 'wash', label: 'Watercolour', hint: 'Sunny watercolour cartoon' },
   { id: 'haze', label: 'Painted forest', hint: 'Hazy painted animation' },
   { id: 'paper', label: 'Paper diorama', hint: 'Cut paper on a stage' },
-  { id: 'marker', label: 'Felt-tip', hint: 'Marker outlines, red curtains' }
+  { id: 'marker', label: 'Felt-tip', hint: 'Marker outlines, red curtains' },
+  { id: 'stick', label: 'Stickman · Line art', hint: 'Black pen stick figures on white paper' },
+  { id: 'stickcolor', label: 'Stickman · Colour', hint: 'Stick figures with coloured clothes on cream paper' },
+  { id: 'board', label: 'Stickman · Whiteboard', hint: 'Marker drawings on a whiteboard' }
 ]
 
 export const ANIMATION_VOICES: Array<{ id: string; label: string; language: 'km' | 'en' }> = [

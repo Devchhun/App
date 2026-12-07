@@ -4,6 +4,7 @@ import { ProviderError, type SegmentInput } from './providers/AiProvider'
 import type { ClaudeErrorKind } from '@shared/suggestions'
 import type { TranslationResult } from '@shared/translation'
 import { getGeminiApiKey } from './geminiApiKeyStore'
+import { applyGlossary, buildKhmerTermsPrompt, khmerTermsResponseSchema, parseKhmerTerms, type GlossaryEntry } from '@shared/translationGlossary'
 import {
   TRANSLATION_BATCH_SIZE,
   buildGeminiTranslatePrompt,
@@ -38,7 +39,10 @@ function errorKind(error: unknown): ClaudeErrorKind {
 export async function translateSegmentsWithGemini(
   segments: SegmentInput[],
   targetLanguage: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  /** The user's names-and-terms list: in every prompt, and each answer made
+   * to follow it before it becomes context for the next batch. */
+  glossary: GlossaryEntry[] = []
 ): Promise<TranslationResult[]> {
   if (segments.length === 0) return []
   const apiKey = await getGeminiApiKey()
@@ -51,7 +55,7 @@ export async function translateSegmentsWithGemini(
       try {
         const response = await ai.models.generateContent({
           model: GEMINI_TRANSLATION_MODEL,
-          contents: [{ role: 'user', parts: [{ text: buildGeminiTranslatePrompt(batch, targetLanguage, context) }] }],
+          contents: [{ role: 'user', parts: [{ text: buildGeminiTranslatePrompt(batch, targetLanguage, context, glossary) }] }],
           config: {
             temperature: 0.3,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
@@ -62,7 +66,8 @@ export async function translateSegmentsWithGemini(
           }
         })
         const truncated = /MAX_TOKENS/i.test(String(response.candidates?.[0]?.finishReason ?? ''))
-        return { results: parseGeminiTranslations(response.text || '', batch), truncated }
+        const results = parseGeminiTranslations(response.text || '', batch).map((r) => ({ ...r, translated: applyGlossary(r.translated, glossary) }))
+        return { results, truncated }
       } catch (error) {
         if (error instanceof CanceledError || signal.aborted) throw new ProviderError('canceled', 'Canceled')
         lastError = error
@@ -115,4 +120,52 @@ function pairsFor(batch: SegmentInput[], results: TranslationResult[]): Translat
     const translated = byId.get(segment.segmentId)
     return translated ? [{ source: segment.text, translated }] : []
   })
+}
+
+/** Lines asked about per request when finding the Khmer of leftover English. */
+const TERMS_BATCH_SIZE = 80
+
+/** The Khmer for English words left in Khmer lines (names sounded out, terms
+ * translated) -- Terms > Fix lines adds them to the user's list. Items the
+ * model gave no usable Khmer for are simply missing from the answer. */
+export async function khmerTermsWithGemini(
+  phrases: string[],
+  examples: Array<{ phrase: string; lines: string[] }>,
+  glossary: GlossaryEntry[]
+): Promise<GlossaryEntry[]> {
+  if (phrases.length === 0) return []
+  const apiKey = await getGeminiApiKey()
+  if (!apiKey) throw new ProviderError('auth', 'Gemini API key is not configured. Add it under Settings > AI API Keys.')
+  const ai = createGemini(apiKey)
+  const signal = new AbortController().signal
+  const out: GlossaryEntry[] = []
+  for (let start = 0; start < phrases.length; start += TERMS_BATCH_SIZE) {
+    const batch = phrases.slice(start, start + TERMS_BATCH_SIZE)
+    const batchExamples = examples.filter((e) => batch.includes(e.phrase))
+    let lastError: unknown
+    let done = false
+    for (let attempt = 1; attempt <= MAX_NETWORK_ATTEMPTS && !done; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: GEMINI_TRANSLATION_MODEL,
+          contents: [{ role: 'user', parts: [{ text: buildKhmerTermsPrompt(batch, batchExamples, [...glossary, ...out]) }] }],
+          config: {
+            temperature: 0.2,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
+            thinkingConfig: { thinkingBudget: THINKING_BUDGET },
+            responseMimeType: 'application/json',
+            responseJsonSchema: khmerTermsResponseSchema
+          }
+        })
+        out.push(...parseKhmerTerms(response.text || '', batch))
+        done = true
+      } catch (error) {
+        lastError = error
+        if (attempt >= MAX_NETWORK_ATTEMPTS || !isRetryableError(error)) break
+        await sleepUnlessCanceled(attempt === 1 ? 3000 : 8000, signal)
+      }
+    }
+    if (!done) throw new ProviderError(errorKind(lastError), explainGeminiError(lastError))
+  }
+  return out
 }

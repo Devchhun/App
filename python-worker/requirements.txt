@@ -4,6 +4,9 @@ ctranslate2==4.8.1
 onnxruntime==1.28.0
 av==12.3.0
 tokenizers==0.23.1
+# Edge TTS (python-worker/edge_tts_runner.py). 7.2.8 was refused with 403 by
+# Microsoft (2026-12): it lacks the Sec-MS-GEC v2 token that 7.3.1+ sends.
+edge-tts==7.4.2
 
 # Windows CUDA runtime, published officially by NVIDIA on PyPI so it can be
 # vendored as a normal pip dependency instead of requiring a system CUDA

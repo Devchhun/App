@@ -1,6 +1,7 @@
 import { PURPOSE_VALUES } from '@shared/suggestions'
 import type { CommunicationPurpose, ScriptTransformMode } from '@shared/suggestions'
 import type { TranslationResult } from '@shared/translation'
+import { glossaryPromptSection, type GlossaryEntry } from '@shared/translationGlossary'
 import { ProviderError, type AiProvider, type SegmentInput, type ClassificationResult } from './AiProvider'
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages'
@@ -97,14 +98,16 @@ const SIMPLIFY_TOOL = {
   }
 }
 
-function buildTranslatePrompt(segments: SegmentInput[], targetLanguage: string): string {
+function buildTranslatePrompt(segments: SegmentInput[], targetLanguage: string, glossary: GlossaryEntry[] = []): string {
   const lines = segments.map((s) => `[${s.segmentId}] ${s.text}`).join('\n')
+  const terms = glossaryPromptSection(glossary, targetLanguage)
   return (
     `Translate each of these subtitle lines into ${targetLanguage}, one line per line below. ` +
     'These are spoken dialogue/narration lines from a video, meant to be read aloud by a text-to-speech voice -- ' +
     `translate for natural spoken ${targetLanguage}, not a stiff literal word-for-word rendering. ` +
     'Keep any bracketed/parenthetical stage directions (e.g. "(laughs)") in place, translated or not, exactly where they occur. ' +
     'Use the translate_segments tool to return a translation for every segment listed, in the same order.\n\n' +
+    (terms ? `${terms}\n\n` : '') +
     lines
   )
 }
@@ -313,7 +316,7 @@ export class AnthropicProvider implements AiProvider {
     return result
   }
 
-  async translateSegments(apiKey: string, segments: SegmentInput[], targetLanguage: string, signal: AbortSignal): Promise<TranslationResult[]> {
+  async translateSegments(apiKey: string, segments: SegmentInput[], targetLanguage: string, signal: AbortSignal, glossary: GlossaryEntry[] = []): Promise<TranslationResult[]> {
     if (segments.length === 0) return []
 
     const data = await postToAnthropic(
@@ -327,7 +330,7 @@ export class AnthropicProvider implements AiProvider {
         max_tokens: 8192,
         tools: [TRANSLATE_TOOL],
         tool_choice: { type: 'tool', name: 'translate_segments' },
-        messages: [{ role: 'user', content: buildTranslatePrompt(segments, targetLanguage) }]
+        messages: [{ role: 'user', content: buildTranslatePrompt(segments, targetLanguage, glossary) }]
       },
       signal,
       this.timeoutMs

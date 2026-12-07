@@ -3,13 +3,15 @@ import { DEFAULT_VOXCPM_SETTINGS, parseStoredVoxCpmSettings, serializeVoxCpmSett
 
 describe('parseStoredVoxCpmSettings / serializeVoxCpmSettings', () => {
   it('round-trips a valid stored value exactly', () => {
-    const settings = { engine: 'edge-tts' as const, installDir: 'D:\\Tools\\VoxCPM2', device: 'cuda' as const, pitchMatch: false, tone: 'natural' as const, steadyPace: false, joinLines: true, kiriActing: true, echoStyle: 'dream' as const }
+    const settings = { engine: 'edge-tts' as const, installDir: 'D:\\Tools\\VoxCPM2', device: 'cuda' as const, pitchMatch: false, tone: 'natural' as const, steadyPace: false, joinLines: true, kiriActing: true, echoStyle: 'dream' as const, echoLevel: 30, echoTail: 'long' as const, farDistance: 'little' as const, whisperStyle: 'air' as const }
     expect(parseStoredVoxCpmSettings(serializeVoxCpmSettings(settings))).toEqual(settings)
   })
 
   it('echoes inner voices in the default style for a value stored before the setting existed, or an unknown one', () => {
-    expect(parseStoredVoxCpmSettings(JSON.stringify({ engine: 'kiritts' })).echoStyle).toBe('hall')
-    expect(parseStoredVoxCpmSettings(JSON.stringify({ echoStyle: 'cathedral' })).echoStyle).toBe('hall')
+    expect(parseStoredVoxCpmSettings(JSON.stringify({ engine: 'kiritts' })).echoStyle).toBe('cinema')
+    expect(parseStoredVoxCpmSettings(JSON.stringify({ echoStyle: 'cathedral' })).echoStyle).toBe('cinema')
+    const odd = parseStoredVoxCpmSettings(JSON.stringify({ echoLevel: 900, echoTail: 'x', farDistance: 7 }))
+    expect([odd.echoLevel, odd.echoTail, odd.farDistance, parseStoredVoxCpmSettings('{"whisperStyle":"shout"}').whisperStyle]).toEqual([100, 'normal', 'far', 'mostly'])
   })
 
   it('keeps pitch match on for a value stored before the setting existed', () => {

@@ -104,7 +104,7 @@ const BATCH_SCHEMA = {
   required: ['title', 'plot', 'storySoFar', 'groups']
 }
 
-export function batchPrompt(language: MangaRequest['language'], notes: string, storySoFar: string, firstGroup: number, groupCount: number, totalGroups: number, groupSize: number, chapter: { continues?: boolean; more?: boolean } = {}): string {
+export function batchPrompt(language: MangaRequest['language'], notes: string, storySoFar: string, firstGroup: number, groupCount: number, totalGroups: number, groupSize: number, chapter: { continues?: boolean; more?: boolean; previously?: boolean } = {}): string {
   const km = language === 'km'
   const last = firstGroup + groupCount >= totalGroups
   const side = groupSize > 1
@@ -115,40 +115,51 @@ export function batchPrompt(language: MangaRequest['language'], notes: string, s
       : `The pictures are its panels in reading order, shown one at a time: "Group g" is panel g. You write one passage per panel. Panels ${firstGroup} to ${firstGroup + groupCount - 1} are here, of ${totalGroups}.`,
     km ? 'Write in natural spoken Khmer, the way Khmer recap channels tell a story: lively, simple everyday words, sentences that pull the listener along.' : 'Write in natural spoken English, lively and simple.',
     '',
-    'FIRST look through ALL the pictures here and work out the story: who each character is, what happens, why, and what it leads to. Put that in "plot" (English, a few sentences). Only then write the recap.',
+    'These are still pictures from printed comic pages, NOT a video: nothing in them moves or makes a sound, and there is nothing between one picture and the next. The story is in two places only: the WORDS written in the pictures (speech bubbles, thought bubbles, captions, signs, screens, system windows) and what is CLEARLY drawn. The words carry most of it -- read every one of them carefully before anything else.',
+    '',
+    'NO GUESSING. Tell only what the words say or the drawing plainly shows:',
+    '- Never invent a name, a reason, a power, a backstory, a feeling, a line of dialogue or an event that the pages do not give. A character with no name given yet is "the young man", "the girl in white" -- never a made-up name.',
+    '- What a power, a system or a word means, why someone acts, what happened before: only as far as the words on these pages (or the notes and the story so far below) say it. Do not explain what is not explained.',
+    '- When a picture is unclear, say less -- a short sentence about what is certain -- rather than fill it with a guess. Shorter and true beats longer and made up.',
+    '- Summarize well: keep what matters to the story (who, what happens, what is said that changes things) and drop small talk and filler.',
+    '',
+    'FIRST read ALL the pictures here and work out the story from their words and drawings: who each character is, what happens, why (only when the pages say why), and what it leads to. Put that in "plot" (English, a few sentences). Only then write the recap.',
     '',
     'The recap must read as ONE story, not as notes on pictures:',
     '- Every passage follows on from the one before: show how this moment comes out of the last one (because, so, then, but, at that moment, meanwhile...), and vary the linking words; never start passages the same way.',
     '- Never repeat what was already said. Each passage moves the story forward: a new event, a reason, a feeling, a turn.',
-    '- Explain what a viewer needs: who someone is when first met, what a power or a word means, why a moment matters. Build the tension towards the big moments.',
+    '- Explain what a viewer needs, from the words on the pages: who someone is when first met, what a power or a word means, why a moment matters. Follow the tension the pages build; never add drama they do not have.',
     '- Always a storyteller in the THIRD person. A caption or speech bubble in the first person ("My name is Ye Tian", "I will kill you") is retold, never read: "His name is Ye Tian", "he swears he will kill him".',
     '- Tell the STORY, not the pictures: never "in this picture / panel / group", "we can see", "on the left". What characters do, feel and say is told as part of what happens.',
     '',
     'But every passage is about ITS OWN pictures -- the viewer sees them while hearing it, and a passage that tells something else feels wrong:',
-    '- "seen" first (English, one or two sentences per picture): exactly what is in it -- who (by how they look: hair, clothes), what they do, their face and gesture, any text. Write "lines" from your "seen".',
-    '- The passage tells the moment that is on screen: what the character does there, the gesture, the look on the face (shocked, smiling, crying, angry), what the caption or bubble there says. The links and the background come around that, never instead of it.',
+    '- "seen" first, for each picture: every word written in it, copied as written (bubbles, captions, signs, system windows -- in reading order), then one sentence in English on what is drawn: who (by how they look: hair, clothes), what they do, their face. Write "lines" from your "seen" and nothing else.',
+    '- The passage tells the moment that is on screen: what the caption or bubble there says, what the character does there, the look on the face when it is clearly drawn (shocked, smiling, crying, angry). The links and the background come around that, never instead of it.',
     '- Never tell an event before its picture comes (a window that appears in a later picture is not there yet), and never stay on an event whose pictures are over.',
     '- Name a character only when the pictures show it is them. Someone who looks different (other hair, other clothes) is someone else: "a young man in a red suit", not the hero.',
     '- A picture that is only a caption or a bubble on a plain background: retell that caption.',
     '- A picture with no one in it -- light, sparks, a flash, a big word or a shout ("NO!"), a caption, a sky, a building: say what is seen ("golden sparks drift around the words low-level talent", "a huge NO! bursts out of him") and what it means. Never only a feeling or a thought that cannot be seen.',
     '- Every passage has at least one sentence a viewer can check against its picture.',
     '- Speech bubbles: tell what is said and why it matters, in your own words; quote only a short striking line. Never read sound effects.',
-    '- Use the same name for the same character every time.',
+    '- Use the same name for the same character every time -- and the names the story so far below already uses.',
     km ? '- Write every name in Khmer script as it sounds (Ye Tian -> យេ ធាន), never in Latin letters: the Khmer voice reads Latin letters badly. Write numbers as words.' : '- Write numbers as words.',
     '- No greetings, no "subscribe", no headings, no emoji, no brackets.',
     '',
     side
-      ? 'Each passage: 2 to 5 sentences, about 8 to 18 seconds of speech, covering what happens across the pictures of its group in order. A group with little going on gets a shorter passage that still moves the story.'
-      : 'Each passage: 2 to 4 sentences, about 6 to 12 seconds of speech (a picture stays up while it is told). Take the time to tell the moment fully: what the characters there say to each other -- who says what, to whom, and how (angry, mocking, pleading) -- what they do, and what it means. A caption-only or quiet picture gets 1 or 2 sentences.',
-    firstGroup === 0 && !chapter.continues ? 'The first passage opens the video: start with a gripping sentence that pulls the viewer into the story world.' : '',
+      ? 'Each passage: 1 to 4 sentences, as long as its pictures have story to tell and no longer, covering what happens across the pictures of its group in order. A group with little going on gets one short sentence -- never padding.'
+      : 'Each passage: 1 to 3 sentences (a picture stays up while it is told). Tell what the characters there say to each other -- who says what, to whom, and how, when the bubbles show it -- and what they do. A quiet or caption-only picture gets one short sentence -- never padding.',
+    firstGroup === 0 && !chapter.continues && chapter.previously
+      ? 'This is a NEW EPISODE of a series whose earlier episodes the viewer may have missed (see the story so far below). The first passage opens with a short reminder of what happened before -- two or three sentences taken only from the story so far, adding nothing to it -- and then the story of these pictures begins. Keep every name exactly as in the story so far.'
+      : '',
+    firstGroup === 0 && !chapter.continues && !chapter.previously ? 'The first passage opens the video: start with a gripping sentence that pulls the viewer into the story world -- made from what the first pages actually say.' : '',
     firstGroup === 0 && chapter.continues ? 'This chapter follows straight on in the same video from the chapter before (see the story so far): no new opening and no recap of it, just carry the story on. Its first picture is often the cover of the comic again (the title art and logo): if so, mark that picture textOnly and tell nothing over it -- the viewer saw it at the start of the video.' : '',
-    last && !chapter.more ? 'The last passage ends the episode: close on the tension, with a question or a hint of what is coming, so the viewer wants the next episode.' : '',
+    last && !chapter.more ? 'The last passage ends the episode: close on the tension the last pages leave, with a question about what is coming (never a made-up answer), so the viewer wants the next episode.' : '',
     last && chapter.more ? 'The next chapter follows straight on in the same video: end this one mid-story, leading into what comes next -- no goodbye, no "next episode".' : '',
     '',
     'lines: the passage, one sentence per item. focus: for each picture of the group, where its main action is (x, y from 0 at the left / top to 1).',
     'motion: for each picture of the group, how its main character will gently move in the video while the picture behind stays still: "breathe" (a character in view, calm, talking or thinking), "float" (flying, falling, floating, casting magic, a dream), "shake" (fighting, being hit, angry, shouting, shocked, an explosion), "none" (no character to cut out: a landscape, a building, an object, a text card, a crowd too small).',
     'textOnly: for each picture of the group, true when it is ONLY words -- a caption, a title, a speech bubble or a sound word on a plain or empty background, with no person, creature, place or thing drawn. Such a picture is LEFT OUT of the video (the viewer wants pictures): it gets no lines of its own (a group whose pictures are all words only has lines []), and what its words say is told in the passage of the picture before or after it. Cards from the publisher are textOnly too but are NEVER told, not even in a neighbouring passage: a Q&A or quiz card, "likes / follow / repost / share", "subscribe", an app or coin advert, a credits or "to be continued" card -- the story simply goes on (or ends) without them.',
-    'title: a short title for the story. storySoFar: the story so far up to the end of these groups, in English, a few sentences, with the names exactly as you wrote them (for the narrator of the next part).',
+    'title: a short title for the story. storySoFar: the WHOLE story so far -- what the story so far below says plus what happens in these groups -- in English, at most about fifteen sentences (shorten older events, keep the latest clear), naming the main characters with the names exactly as you wrote them in the narration and who each one is. The narrator of the next part, or of the next episode, has only this to go on.',
     `index: the group's number as labelled. Answer for all ${groupCount} groups.`,
     '',
     notes.trim() ? `Notes from the video's maker (names, title, what came before): ${notes.trim()}` : '',
@@ -179,7 +190,7 @@ async function writeBatch(ai: GoogleGenAI, prompt: string, groups: Array<{ index
       const response = await ai.models.generateContent({
         model: hung ? AFTER_TIMEOUT_MODEL : MODEL,
         contents: [{ role: 'user', parts }],
-        config: { temperature: 0.7, maxOutputTokens: 32768, thinkingConfig: { thinkingBudget: 8192 }, responseMimeType: 'application/json', responseJsonSchema: BATCH_SCHEMA, abortSignal: call.signal }
+        config: { temperature: 0.35, maxOutputTokens: 32768, thinkingConfig: { thinkingBudget: 8192 }, responseMimeType: 'application/json', responseJsonSchema: BATCH_SCHEMA, abortSignal: call.signal }
       })
       const parsed = JSON.parse(response.text || '{}') as Partial<WrittenBatch>
       if (!Array.isArray(parsed.groups) || parsed.groups.length === 0) throw new Error('Gemini wrote nothing for these panels.')
@@ -342,7 +353,7 @@ export async function generateManga(request: MangaRequest, onProgress: Progress)
         groups.push({ index: firstGroup + k, images })
       }
       report('writing', 25 + (firstGroup / totalGroups) * 15, 'Writing the recap…')
-      const prompt = batchPrompt(request.language, request.notes, storySoFar, firstGroup, part.length, totalGroups, groupSize, { continues: request.continues, more: request.more })
+      const prompt = batchPrompt(request.language, request.notes, storySoFar, firstGroup, part.length, totalGroups, groupSize, { continues: request.continues, more: request.more, previously: request.previously })
       const sizes = part.map((p) => p.length)
       let batch = await writeBatch(ai, prompt, groups, groupSize > 1, signal)
       // One picture at a time, a passage of one short line leaves the

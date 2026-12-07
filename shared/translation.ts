@@ -10,7 +10,12 @@ import type { ClaudeErrorKind } from './suggestions'
 export const TRANSLATION_IPC = {
   previewTranslation: 'translation:preview',
   translateSubtitles: 'translation:translateSubtitles',
-  cancelTranslation: 'translation:cancel'
+  cancelTranslation: 'translation:cancel',
+  /** The user's names-and-terms list (shared/translationGlossary.ts), as typed. */
+  getGlossary: 'translation:getGlossary',
+  setGlossary: 'translation:setGlossary',
+  /** The Khmer for English words left in Khmer lines -- see translationGlossary.ts. */
+  khmerTerms: 'translation:khmerTerms'
 } as const
 
 export interface TranslationResult {

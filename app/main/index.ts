@@ -18,12 +18,14 @@ import { registerVocalRemovalIpc } from './ipc/vocalRemoval'
 import { registerReframeIpc } from './ipc/reframe'
 import { registerKiriIpc } from './ipc/kiri'
 import { registerTranslationIpc } from './ipc/translation'
+import { registerGeminiChatIpc } from './ipc/geminiChat'
 import { registerExportIpc } from './ipc/export'
 import { registerWindowIpc, HOME_WINDOW_WIDTH, HOME_WINDOW_HEIGHT } from './ipc/window'
 import { getSharedWorker } from './ai/workerProcess'
 import { initAutoUpdater, registerUpdaterIpc } from './updater'
 import { appendCrashLog, registerCrashIpc } from './ipc/crash'
 import { reloadWhenBlank } from './windowWatch'
+import { removeLeftoverExportPieces } from './media/exportLeftovers'
 import { registerLicenseIpc } from './license/licenseStore'
 import { TRANSCRIPTION_IPC } from '@shared/transcription'
 import { WINDOW_IPC } from '@shared/window'
@@ -141,6 +143,9 @@ Menu.setApplicationMenu(null)
 
 app.whenReady().then(() => {
   registerMediaProtocolHandler()
+  // An export cut short (app closed, crashed, restarted) leaves its pieces
+  // in Temp -- gigabytes for a 4K film. Nothing is exporting yet at start.
+  void removeLeftoverExportPieces()
 
   // Record Voiceover (checkpoint 4) needs getUserMedia mic access -- grant
   // only the 'media' (audio/video capture) permission and deny everything
@@ -167,6 +172,7 @@ app.whenReady().then(() => {
   registerReframeIpc()
   registerKiriIpc()
   registerTranslationIpc()
+  registerGeminiChatIpc()
   registerExportIpc()
   registerWindowIpc(() => mainWindow)
   registerUpdaterIpc(() => mainWindow)

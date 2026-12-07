@@ -1,18 +1,24 @@
 import { spawn } from 'child_process'
-import { join } from 'path'
+import { join, parse } from 'path'
+import { createReadStream, createWriteStream } from 'fs'
 import { cpus, freemem, tmpdir } from 'os'
-import { rename, unlink, mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
+import { rename, unlink, mkdir, mkdtemp, rm, stat, statfs, writeFile } from 'fs/promises'
 import { app } from 'electron'
 import { ffmpegPath } from './ffmpeg'
 import { cancelJob, runFfmpeg } from './jobRunner'
 import { detectProxyEncodePaths } from './hwAccel'
 import { pathExists } from './cache'
+import { probeMedia } from './probe'
 import {
   activeExportClips,
   buildExportFilterGraph,
   computeExportDurationSeconds,
   planExportWindows,
   sliceClipsToWindow,
+  videoDecodeBytes,
+  EXPORT_MAX_INPUTS_PER_RUN,
+  EXPORT_MAX_WINDOW_SECONDS,
+  EXPORT_RUN_DECODE_BYTES,
   EXPORT_BITRATE_CRF,
   resolveOutputDimensions,
   EXPORT_CODEC_ENCODER,
@@ -88,7 +94,9 @@ export interface RunExportParams {
   options: ExportOptions
   /** Subtitles to burn in and boxes to blur (AI Dubber's "on video"). */
   overlay?: ExportOverlay
-  onProgress?: (percent: number) => void
+  /** `message`: what is happening when it is not the picture being made
+   * (joining, finishing the file, saving it to the export folder). */
+  onProgress?: (percent: number, message?: string) => void
 }
 
 export async function runExport(params: RunExportParams): Promise<{ outputPath: string }> {
@@ -116,7 +124,16 @@ export async function runExport(params: RunExportParams): Promise<{ outputPath: 
   const ext = wantVideo ? 'mp4' : options.audioFormat === 'mp3' ? 'mp3' : 'm4a'
   const safeName = (options.name.trim() || 'export').replace(/[<>:"/\\|?*]/g, '_')
   const finalPath = await uniqueOutputPath(options.outputDir, safeName, ext)
-  const tmpPath = join(options.outputDir, `.${requestId}.tmp.${ext}`)
+  // The file is made on this computer's own disk (Temp) when the export
+  // folder is on another drive, then moved over with its own progress: made
+  // straight onto a slow USB drive, the joining and the +faststart pass
+  // (which reads and writes the whole file again) sat at 100% for minutes
+  // with nothing to show (a 2.5 GB 20-minute 2K export on F:).
+  const workDir = (await workOnLocalDisk(options.outputDir, durationSeconds)) ? await mkdtemp(join(tmpdir(), 'cae-export-')) : null
+  const tmpPath = join(workDir ?? options.outputDir, `.${requestId}.tmp.${ext}`)
+  /** Share of the bar the saving takes at the end (none when made in place). */
+  const saveShare = workDir ? 4 : 0
+  const finishing = (): void => onProgress?.(100 - saveShare, 'Finishing the file…')
 
   let assPath: string | undefined
   if (wantVideo && overlay?.subtitles && overlay.subtitles.lines.length > 0) {
@@ -176,25 +193,40 @@ export async function runExport(params: RunExportParams): Promise<{ outputPath: 
   // planExportWindows): few clips per run, so a long, many-clip project
   // neither overflows the Windows command line nor decodes its film from
   // the start for every clip. One window when everything fits.
-  const windows = planExportWindows(
-    [...videoClips.map((rc) => ({ startTime: rc.clip.startTime, duration: rc.clip.duration, fadeIn: rc.clip.pictureFadeIn, fadeOut: rc.clip.pictureFadeOut, isAudio: false })), ...(options.includeAudio ? audioClips : []).map((rc) => ({ startTime: rc.clip.startTime, duration: rc.clip.duration, fadeIn: rc.clip.fadeIn, fadeOut: rc.clip.fadeOut, isAudio: true }))],
-    durationSeconds,
-    options.frameRate
+  // What each video clip holds while it decodes, from its file's size (each
+  // file measured once): a 4K film cut into many short clips is split into
+  // shorter windows than a 720p one.
+  const decodeBytesOf = new Map<string, number>()
+  for (const path of new Set(videoClips.filter((rc) => rc.clip.type === 'video').map((rc) => rc.sourcePath))) {
+    const meta = await probeMedia(path).catch(() => null)
+    decodeBytesOf.set(path, videoDecodeBytes(meta?.width, meta?.height))
+  }
+  const windowClips = [
+    ...videoClips.map((rc) => ({ startTime: rc.clip.startTime, duration: rc.clip.duration, fadeIn: rc.clip.pictureFadeIn, fadeOut: rc.clip.pictureFadeOut, isAudio: false, decodeBytes: decodeBytesOf.get(rc.sourcePath) ?? 0 })),
+    ...(options.includeAudio ? audioClips : []).map((rc) => ({ startTime: rc.clip.startTime, duration: rc.clip.duration, fadeIn: rc.clip.fadeIn, fadeOut: rc.clip.fadeOut, isAudio: true, decodeBytes: 0 }))
+  ]
+  const windows = planExportWindows(windowClips, durationSeconds, options.frameRate, EXPORT_MAX_INPUTS_PER_RUN, EXPORT_MAX_WINDOW_SECONDS, EXPORT_RUN_DECODE_BYTES)
+  // The most any one window holds while decoding (at least the ~1.6 GB of
+  // encoder and frames every run takes).
+  const heaviestWindow = Math.max(
+    1.6 * 1024 ** 3,
+    ...windows.map((w) => windowClips.filter((c) => c.startTime < w.end && c.startTime + c.duration > w.start).reduce((sum, c) => sum + (c.decodeBytes ?? 0), 0) + 1.6 * 1024 ** 3)
   )
-  const pieceDir = windows.length > 1 ? await mkdtemp(join(tmpdir(), 'cae-export-')) : null
+  const pieceDir = windows.length > 1 ? (workDir ?? (await mkdtemp(join(tmpdir(), 'cae-export-')))) : null
   try {
     if (!pieceDir) {
       await runOnce(
         (codec, onGpu) => buildExportFilterGraph(videoClips, audioClips, durationSeconds, dimensions, options.frameRate, options, tmpPath, filterOverlay, { seekInputs: true, videoCodecArgs: codec, gpuDecode: onGpu }).args,
         durationSeconds,
-        coverPath ? (percent) => onProgress?.(percent * 0.97) : (percent) => onProgress?.(percent)
+        (percent) => onProgress?.(percent * ((coverPath ? 97 : 100) - saveShare) / 100)
       )
       // The cover goes in by copying the streams into a new file -- the
       // picture is not encoded again.
       if (coverPath) {
-        const withCover = join(options.outputDir, `.${requestId}.cover.tmp.${ext}`)
+        const withCover = join(workDir ?? options.outputDir, `.${requestId}.cover.tmp.${ext}`)
         try {
-          await runFfmpeg(`${requestId}:cover`, ['-y', '-i', tmpPath, ...coverArtArgs(coverPath, 1), '-c', 'copy', ...coverArtCodecArgs(), '-movflags', '+faststart', withCover])
+          onProgress?.(97 - saveShare, 'Adding the cover…')
+          await runFfmpeg(`${requestId}:cover`, ['-y', '-i', tmpPath, ...coverArtArgs(coverPath, 1), '-c', 'copy', ...coverArtCodecArgs(), '-movflags', '+faststart', withCover], { onSecondPass: finishing })
           await rename(withCover, tmpPath)
         } catch (err) {
           // A cover that will not go in never costs the export itself.
@@ -208,12 +240,13 @@ export async function runExport(params: RunExportParams): Promise<{ outputPath: 
       // milliseconds, and 1/30 s frames then collided at every join).
       const pieces = windows.map((_, i) => join(pieceDir, `piece_${String(i).padStart(4, '0')}.mov`))
       const pieceDone = windows.map(() => 0)
-      const report = (): void => onProgress?.(Math.min(96, (pieceDone.reduce((a, b) => a + b, 0) / durationSeconds) * 96))
+      const report = (): void => onProgress?.(Math.min(94 - saveShare, (pieceDone.reduce((a, b) => a + b, 0) / durationSeconds) * (94 - saveShare)))
       // Several pieces at once: the GPU encodes a few streams side by side;
       // a CPU with cores to spare takes two; a small one, one at a time.
-      // ~1.6 GB a piece at most (decoder threads capped below), so never
-      // more pieces than free memory holds -- a small machine runs one.
-      const byMemory = Math.max(1, Math.floor(freemem() / (2 * 1024 ** 3)))
+      // Never more pieces than free memory holds, counting what the
+      // heaviest piece decodes (a 4K film: far more than the ~1.6 GB of a
+      // plain one) -- a small or busy machine runs one at a time.
+      const byMemory = Math.max(1, Math.floor((freemem() * 0.7) / heaviestWindow))
       const parallel = Math.min(byMemory, gpuCodecArgs ? Math.min(4, Math.max(2, Math.floor(cpus().length / 4))) : cpus().length > 8 ? 2 : 1)
       const madeBy: string[] = windows.map(() => '')
       let queue = windows.map((_, i) => i)
@@ -280,11 +313,12 @@ export async function runExport(params: RunExportParams): Promise<{ outputPath: 
       // The cover joins here too, as the file's cover art (no extra pass).
       const cover = coverPath ? coverArtArgs(coverPath, 1) : []
       await runFfmpeg(requestId, ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, ...(cover.length ? cover : ['-map', '0']), ...(wantVideo ? ['-c:v', 'copy'] : ['-vn']), ...audioArgs, ...(cover.length ? coverArtCodecArgs() : []), ...(wantVideo ? ['-movflags', '+faststart'] : []), '-progress', 'pipe:1', '-nostats', tmpPath], {
-        onProgress: (percent) => onProgress?.(96 + percent * 0.04),
+        onProgress: (percent) => onProgress?.(94 - saveShare + percent * 0.06, 'Joining the pieces…'),
+        onSecondPass: finishing,
         totalDurationSeconds: durationSeconds
       })
     }
-    await rename(tmpPath, finalPath)
+    await moveIntoPlace(tmpPath, finalPath, (fraction) => onProgress?.(100 - saveShare + fraction * saveShare, `Saving to ${parse(options.outputDir).root || options.outputDir}… ${Math.round(fraction * 100)}%`))
     return { outputPath: finalPath }
   } catch (err) {
     await removeLeftover(tmpPath)
@@ -294,6 +328,7 @@ export async function runExport(params: RunExportParams): Promise<{ outputPath: 
     if (assPath) await unlink(assPath).catch(() => {})
     if (textAssPath) await unlink(textAssPath).catch(() => {})
     if (pieceDir) await rm(pieceDir, { recursive: true, force: true }).catch(() => {})
+    if (workDir && workDir !== pieceDir) await rm(workDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -383,6 +418,64 @@ async function removeLeftover(path: string): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
   }
+}
+
+/** Whether to make the file in Temp and move it afterwards: only when the
+ * export folder is on another drive, and Temp's drive has room for the file
+ * (counted generously -- some exports come out 3x the estimate) with 2 GB to
+ * spare. Otherwise it is made in the export folder, as before. */
+async function workOnLocalDisk(outputDir: string, durationSeconds: number): Promise<boolean> {
+  const temp = tmpdir()
+  if (parse(temp).root.toLowerCase() === parse(outputDir).root.toLowerCase()) return false
+  try {
+    const { bavail, bsize } = await statfs(temp)
+    const roomBytes = Number(bavail) * Number(bsize)
+    // 25 Mbps for the whole length: above any export this app makes at 2K.
+    return roomBytes > (durationSeconds * 25_000_000) / 8 + 2 * 1024 ** 3
+  } catch {
+    return false
+  }
+}
+
+/** The finished file into the export folder: renamed when it is already on
+ * that drive, else copied over (under a hidden name, renamed once complete,
+ * so the folder never shows a half file) with progress. */
+async function moveIntoPlace(from: string, to: string, onFraction: (fraction: number) => void): Promise<void> {
+  try {
+    await rename(from, to)
+    return
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
+  }
+  const total = (await stat(from)).size || 1
+  const partial = join(parse(to).dir, `.${parse(to).name}.saving${parse(to).ext}`)
+  let done = 0
+  let lastReport = 0
+  onFraction(0)
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const input = createReadStream(from, { highWaterMark: 8 * 1024 * 1024 })
+      const output = createWriteStream(partial)
+      input.on('data', (chunk) => {
+        done += chunk.length
+        const now = Date.now()
+        if (now - lastReport > 250) {
+          lastReport = now
+          onFraction(Math.min(1, done / total))
+        }
+      })
+      input.on('error', reject)
+      output.on('error', reject)
+      output.on('finish', resolve)
+      input.pipe(output)
+    })
+    await rename(partial, to)
+  } catch (err) {
+    await removeLeftover(partial)
+    throw err
+  }
+  onFraction(1)
+  await unlink(from).catch(() => undefined)
 }
 
 async function uniqueOutputPath(dir: string, baseName: string, ext: string): Promise<string> {

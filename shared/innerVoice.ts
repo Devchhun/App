@@ -140,9 +140,10 @@ export function effectiveInnerVoice(
 }
 
 /** How a thought is made to sound in the dub -- the effect itself is built
- * in app/main/media/voxcpmTts.ts's innerVoiceEchoFilter. The first is the
+ * in app/main/media/voiceSpace.ts's innerVoiceEchoFilter. The first is the
  * default. */
 export const INNER_VOICE_ECHOES = [
+  { id: 'cinema', label: 'Cinema', hint: 'As in a film: the words stay clear and a smooth room blooms after them' },
   { id: 'hall', label: 'Hall', hint: 'A soft room around the voice -- how a thought usually sounds in a drama' },
   { id: 'dream', label: 'Dream', hint: 'The room, with one quiet repeat of the voice inside it' },
   { id: 'echo', label: 'Repeats', hint: 'The voice again three times, each fainter' },
@@ -151,8 +152,63 @@ export const INNER_VOICE_ECHOES = [
 
 export type InnerVoiceEcho = (typeof INNER_VOICE_ECHOES)[number]['id']
 
-export const DEFAULT_INNER_VOICE_ECHO: InnerVoiceEcho = 'hall'
+export const DEFAULT_INNER_VOICE_ECHO: InnerVoiceEcho = 'cinema'
 
 export function isInnerVoiceEcho(value: unknown): value is InnerVoiceEcho {
   return INNER_VOICE_ECHOES.some((style) => style.id === value)
+}
+
+/** How long the echo sounds on after the words. */
+export const ECHO_TAILS = [
+  { id: 'short', label: 'Short' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'long', label: 'Long' }
+] as const
+export type EchoTail = (typeof ECHO_TAILS)[number]['id']
+export const DEFAULT_ECHO_TAIL: EchoTail = 'normal'
+export function isEchoTail(value: unknown): value is EchoTail {
+  return ECHO_TAILS.some((tail) => tail.id === value)
+}
+
+/** How much echo, 0..100: 50 is the usual amount, the ends 12 dB less and
+ * more. */
+export const DEFAULT_ECHO_LEVEL = 50
+export function cleanEchoLevel(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : DEFAULT_ECHO_LEVEL
+}
+export function echoLevelDb(level: number | undefined): number {
+  return (cleanEchoLevel(level) - 50) * 0.24
+}
+
+/** How far away a character marked Far is heard. */
+export const FAR_DISTANCES = [
+  { id: 'little', label: 'A little', hint: 'Across a room or a courtyard' },
+  { id: 'far', label: 'Far', hint: 'Down the street' },
+  { id: 'very-far', label: 'Very far', hint: 'Across a valley: much of the open place around the voice' }
+] as const
+export type FarDistance = (typeof FAR_DISTANCES)[number]['id']
+export const DEFAULT_FAR_DISTANCE: FarDistance = 'far'
+export function isFarDistance(value: unknown): value is FarDistance {
+  return FAR_DISTANCES.some((distance) => distance.id === value)
+}
+
+/** How a line marked Whisper sounds: how much of the voice is left in the
+ * air of the breath (app/main/media/voiceSpace.ts's whisperFilter). */
+export const WHISPER_STYLES = [
+  { id: 'breath', label: 'Soft breath', hint: 'A breathy whisper: the air, and a little of the voice' },
+  { id: 'mostly', label: 'Clear air', hint: 'A whisper you hear as air: mostly breath, the words easy to follow' },
+  { id: 'air', label: 'Strong hiss', hint: 'Only breath, a strong hiss of air' }
+] as const
+export type WhisperStyle = (typeof WHISPER_STYLES)[number]['id']
+export const DEFAULT_WHISPER_STYLE: WhisperStyle = 'mostly'
+export function isWhisperStyle(value: unknown): value is WhisperStyle {
+  return WHISPER_STYLES.some((style) => style.id === value)
+}
+
+/** Detect Gender's Echo / Far ticks stay on: a tick made on one line is
+ * carried to the lines reached after it, until it is taken off. A line
+ * already decided -- by hand, or given its voice in this review -- keeps
+ * what it has. */
+export function carriesTick(sticky: boolean, line: { decidedByHand: boolean; alreadyReviewed: boolean; on: boolean }): boolean {
+  return sticky && !line.on && !line.decidedByHand && !line.alreadyReviewed
 }

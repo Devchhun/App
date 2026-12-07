@@ -9,6 +9,17 @@ import { generateWaveform } from './waveform'
 import type { WaveformData } from '@shared/media'
 import { generateVideoProxy } from './proxy'
 import { synthesizeVideoFromImage } from './stillImage'
+import { cpus } from 'os'
+import { createSlots } from './slots'
+
+/** How many files are brought in at once (checked, turned into video when a
+ * picture, probed, thumbnail, waveform). AI Manga hands over 200+ pictures
+ * in one go: all of them at once started hundreds of ffmpeg processes that
+ * starved each other until the 90 s no-progress guard stopped them ("ffmpeg
+ * made no progress", "proxy failed"). A few at a time finishes each in a
+ * second or two. A video's long preview copy (proxy) runs outside this
+ * limit, so one big video never holds the pictures back. */
+const importSlots = createSlots(Math.min(6, Math.max(2, Math.floor(cpus().length / 2))))
 import { registerMediaToken } from './protocol'
 import { needsPreviewProxy, SUPPORTED_IMAGE_EXTENSIONS } from '@shared/media'
 import type { MediaItem, MediaProgressUpdate } from '@shared/media'
@@ -29,6 +40,15 @@ export async function processMediaFile(
   const fileName = basename(filePath)
 
   onProgress({ mediaId, stage: 'validating', percent: 0, fileName, originalPath: filePath })
+  const releaseSlot = await importSlots.take()
+  try {
+    return await importFile(filePath, onProgress, mediaId, fileName, releaseSlot)
+  } finally {
+    releaseSlot()
+  }
+}
+
+async function importFile(filePath: string, onProgress: ProgressCallback, mediaId: string, fileName: string, releaseSlot: () => void): Promise<MediaItem> {
   const validation = await validateMediaFile(filePath)
   if (!validation.ok) {
     throw new Error(validation.error)
@@ -104,6 +124,8 @@ export async function processMediaFile(
   // ready the moment it is probed, as in CapCut.
   let proxyPath: string | undefined
   let proxyUrl: string | undefined
+  // The proxy can take minutes: the next files go ahead meanwhile.
+  releaseSlot()
   if (metadata.hasVideo && !isStillImage && needsPreviewProxy(metadata)) {
     onProgress({ mediaId, stage: 'proxy', percent: 45, fileName, originalPath: filePath })
     const proxy = await generateVideoProxy(mediaId, sourcePath, cacheDir, metadata.durationSeconds, (p) => {

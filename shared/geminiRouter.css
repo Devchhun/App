@@ -94,7 +94,9 @@
 
 .grt-win { display: flex; flex-direction: column; min-height: 0; border-radius: 10px; background: var(--grt-surface); }
 .grt-win.is-floating { position: absolute; }
-.grt-win-title { flex: none; padding: 11px 14px 5px; color: var(--grt-dim); font-size: 12px; user-select: none; -webkit-user-select: none; }
+.grt-win-title { flex: none; display: flex; align-items: center; padding: 6px 6px 2px 14px; color: var(--grt-dim); font-size: 12px; user-select: none; -webkit-user-select: none; }
+.grt-win-hide { margin-left: auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; color: var(--grt-dim); background: transparent; font-size: 16px !important; line-height: 1; }
+.grt-win-hide:hover { color: var(--grt-text); background: var(--grt-faint); }
 .is-floating > .grt-win-title { cursor: move; touch-action: none; }
 .is-floating > .grt-win-title:hover { color: var(--grt-text); }
 .grt-win-body { flex: 1; min-height: 0; padding: 0 6px 8px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--grt-faint) transparent; }
@@ -155,3 +157,65 @@
 .grt-failed { align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
 .grt-failed p { max-width: 460px; margin: 0; color: var(--grt-dim); overflow-wrap: anywhere; }
 .grt-failed div { display: flex; gap: 8px; width: min(280px, 100%); margin-top: 6px; }
+
+/* ---------------------------------------------------------- Brain view
+   The AI brain fed by the keys (geminiRouterBrain.tsx): circuit lines in
+   blue and violet, energy running along them into the brain. */
+.grt-brain { cursor: default; background: #03040d; }
+.grt-brain-floor line { stroke: rgba(110, 140, 255, 0.07); stroke-width: 1; }
+.grt-trace { pointer-events: none; }
+.grt-trace-line { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke: rgba(92, 150, 255, 0.55); }
+.grt-trace-decor .grt-trace-line { stroke: rgba(132, 98, 255, 0.28); stroke-width: 1.2; }
+.grt-trace-pad { fill: rgba(150, 120, 255, 0.5); }
+.grt-trace-active .grt-trace-line { stroke: #4fb3ff; stroke-width: 2; filter: drop-shadow(0 0 4px rgba(79, 179, 255, 0.8)); }
+.grt-trace-ready .grt-trace-line { stroke: rgba(130, 120, 255, 0.75); }
+.grt-trace-minute .grt-trace-line { stroke: var(--grt-minute); stroke-dasharray: 2 6; stroke-linecap: round; opacity: 0.7; }
+.grt-trace-quota .grt-trace-line { stroke: var(--grt-quota); stroke-dasharray: 2 6; stroke-linecap: round; opacity: 0.6; }
+.grt-trace-refused .grt-trace-line { stroke: var(--grt-refused); stroke-dasharray: 2 6; stroke-linecap: round; opacity: 0.5; }
+.grt-trace.is-selected .grt-trace-line { stroke-width: 3; }
+/* Energy: a short bright dash running from the edge into the brain. */
+.grt-trace-flow { fill: none; stroke: #bfe6ff; stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 34 966; filter: drop-shadow(0 0 5px #6fc3ff) drop-shadow(0 0 10px #7c5cff); animation: grt-flow 3s linear infinite; }
+.grt-trace-decor .grt-trace-flow { stroke: #c9b8ff; stroke-width: 2; opacity: 0.7; filter: drop-shadow(0 0 5px #8f6bff); }
+.grt-trace-answer { fill: none; stroke: #ffffff; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 90 910; stroke-dashoffset: 90; filter: drop-shadow(0 0 6px #9fdcff) drop-shadow(0 0 14px #6a8bff); animation: grt-answer 0.9s cubic-bezier(0.4, 0, 0.6, 1) forwards; }
+@keyframes grt-flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -1000; } }
+@keyframes grt-answer { 0% { stroke-dashoffset: 90; opacity: 1; } 90% { opacity: 1; } 100% { stroke-dashoffset: -910; opacity: 0; } }
+
+.grt-brain-halo { animation: grt-breathe 4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes grt-breathe { 0%, 100% { opacity: 0.75; transform: scale(1); } 50% { opacity: 1; transform: scale(1.04); } }
+.grt-brain-shape { stroke: #8fd0ff; stroke-width: 1.8; }
+.grt-brain-folds path { fill: none; stroke: rgba(200, 228, 255, 0.6); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 2px rgba(140, 200, 255, 0.7)); }
+.grt-brain-folds .grt-brain-fissure { stroke: rgba(225, 240, 255, 0.85); stroke-width: 1.8; }
+.grt-brain-cerebellum { fill: rgba(130, 90, 240, 0.55); stroke: #b49bff; stroke-width: 1.4; }
+.grt-brain-cerebellum-line { fill: none; stroke: rgba(220, 205, 255, 0.6); stroke-width: 1; }
+.grt-brain-stem { fill: none; stroke: rgba(110, 140, 255, 0.4); stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(110, 170, 255, 0.6)); }
+/* The energy in the brain's veins: a bright run along each, now and then. */
+.grt-ba-veins path { stroke-dasharray: 160 840; animation: grt-vein 3.6s linear infinite; }
+@keyframes grt-vein { from { stroke-dashoffset: 1000; } to { stroke-dashoffset: 0; } }
+.grt-brain-flash { fill: #b9e4ff; opacity: 0; pointer-events: none; animation: grt-flash 0.9s ease-out 0.75s forwards; }
+@keyframes grt-flash { 0% { opacity: 0; } 25% { opacity: 0.55; } 100% { opacity: 0; } }
+.grt-chip rect { fill: #0d1548; stroke: #9fe0ff; stroke-width: 2; }
+.grt-chip line { stroke: #9fe0ff; stroke-width: 2; stroke-linecap: round; }
+.grt-chip text { fill: #e6f6ff; font-weight: 700; letter-spacing: 0.02em; }
+.grt-ring { fill: none; stroke: #5fb8ff; stroke-width: 2; opacity: 0.55; filter: drop-shadow(0 0 6px #4f9dff); }
+.grt-ring-1 { stroke: #8a6bff; opacity: 0.6; }
+.grt-ring-2 { stroke: #a6e2ff; opacity: 0.8; animation: grt-ring 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.grt-ring-core { fill: #8fdcff; opacity: 0.85; filter: drop-shadow(0 0 10px #5fc8ff); }
+@keyframes grt-ring { 0%, 100% { opacity: 0.5; transform: scale(1); } 50% { opacity: 0.95; transform: scale(1.06); } }
+
+.grt-bnode { cursor: pointer; }
+.grt-bnode-disc { fill: #0b1030; stroke: rgba(130, 160, 255, 0.7); stroke-width: 1.5; }
+.grt-bnode-active .grt-bnode-disc { stroke: #4fb3ff; fill: #0c2350; filter: drop-shadow(0 0 6px #4fb3ff); }
+.grt-bnode-minute .grt-bnode-disc { stroke: var(--grt-minute); }
+.grt-bnode-quota .grt-bnode-disc { stroke: var(--grt-quota); }
+.grt-bnode-refused .grt-bnode-disc { stroke: var(--grt-refused); }
+.grt-bnode.is-selected .grt-bnode-disc { stroke: #ffffff; stroke-width: 2.5; }
+.grt-bnode-num { fill: #e4ecff; font-size: 11px; font-weight: 600; font-family: var(--grt-mono); pointer-events: none; }
+.grt-bnode-label { fill: rgba(200, 215, 255, 0.7); font-size: 10px; font-family: var(--grt-mono); pointer-events: none; }
+.grt-bnode:focus-visible { outline: none; }
+.grt-bnode:focus-visible .grt-bnode-disc { stroke: #fff; stroke-width: 2.5; }
+
+@media (prefers-reduced-motion: reduce) {
+  .grt-trace-flow, .grt-brain-halo, .grt-ring-2 { animation: none; }
+  .grt-ba-veins path { animation: none; stroke-dasharray: none; opacity: 0.5; }
+  .grt-trace-flow { display: none; }
+}

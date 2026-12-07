@@ -7,8 +7,9 @@ import { join } from 'path'
 // edgeTts.test.ts uses for the same reason.
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => tmpdir() } }))
 
-import { INNER_VOICE_ECHOES } from '@shared/innerVoice'
-import { validateVoxCpmInstall, buildBatchArgs, buildDubbingPostFxFilterGraph, innerVoiceEchoFilter, computeAutoFitSpeed, buildVoiceDesignArgs, voiceReferenceClipPath, voiceSeedFor, buildSeededBatchArgs, VOICE_MATCH_THRESHOLD, VOICE_MATCH_RETRIES, VOICE_PITCH_TOLERANCE_SEMITONES, computePitchCorrection, fileNameSafe, toneSettings } from './voxcpmTts'
+import { FAR_DISTANCES, INNER_VOICE_ECHOES, WHISPER_STYLES } from '@shared/innerVoice'
+import { farVoiceFilter, innerVoiceEchoFilter, whisperFilter } from './voiceSpace'
+import { validateVoxCpmInstall, buildBatchArgs, buildDubbingPostFxFilterGraph, computeAutoFitSpeed, buildVoiceDesignArgs, voiceReferenceClipPath, voiceSeedFor, buildSeededBatchArgs, VOICE_MATCH_THRESHOLD, VOICE_MATCH_RETRIES, VOICE_PITCH_TOLERANCE_SEMITONES, computePitchCorrection, fileNameSafe, toneSettings } from './voxcpmTts'
 
 describe('validateVoxCpmInstall', () => {
   let installDir: string
@@ -105,7 +106,7 @@ describe('buildDubbingPostFxFilterGraph', () => {
   })
 
   it('adds the inner-voice echo last, after the speed-fit, only when asked', () => {
-    expect(buildDubbingPostFxFilterGraph({ pitch: 0, speed: 1, volumeDb: 0, echo: true })).toBe(innerVoiceEchoFilter('hall'))
+    expect(buildDubbingPostFxFilterGraph({ pitch: 0, speed: 1, volumeDb: 0, echo: true })).toBe(innerVoiceEchoFilter('cinema'))
     const graph = buildDubbingPostFxFilterGraph({ pitch: 0, speed: 1.2, volumeDb: 2, echo: 'echo' })!
     expect(graph.endsWith(innerVoiceEchoFilter('echo'))).toBe(true)
     expect(graph.indexOf('rubberband')).toBeLessThan(graph.indexOf('adelay'))
@@ -113,8 +114,8 @@ describe('buildDubbingPostFxFilterGraph', () => {
   })
 
   it('has an effect of its own for every inner-voice style, each one chain in and one out', () => {
-    const graphs = INNER_VOICE_ECHOES.map((style) => innerVoiceEchoFilter(style.id))
-    expect(new Set(graphs).size).toBe(INNER_VOICE_ECHOES.length)
+    const graphs = [...INNER_VOICE_ECHOES.map((style) => innerVoiceEchoFilter(style.id)), ...FAR_DISTANCES.map((d) => farVoiceFilter(d.id)), ...WHISPER_STYLES.map((w) => whisperFilter(w.id)), buildDubbingPostFxFilterGraph({ pitch: 0, speed: 1, volumeDb: 0, whisper: 'mostly', far: 'little', echo: 'cinema' })!, buildDubbingPostFxFilterGraph({ pitch: 0, speed: 1, volumeDb: 0, far: 'far', echo: 'dream' })!]
+    expect(new Set(graphs).size).toBe(graphs.length)
     for (const graph of graphs) {
       // Follows the steps before it by a comma, and leaves one unnamed output.
       expect(graph.startsWith('[')).toBe(false)

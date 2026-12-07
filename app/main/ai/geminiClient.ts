@@ -1,6 +1,6 @@
 import { GoogleGenAI, type GenerateContentParameters, type ThinkingLevel } from '@google/genai'
 import { fallbackModels, isBusyModelError, isDailyQuotaError, isRetiredModelError, isThinkingConfigError, quotaRetryMs, suggestedModel, thinkingLevelFor, THINKING_LEVEL_HEADROOM, usesThinkingLevel } from '@shared/geminiModels'
-import { geminiKeyPool, isPerMinuteQuotaError, isRefusedKeyError, minuteLimitCoolDownMs, REFUSED_COOL_DOWN_MS } from '@shared/geminiKeyPool'
+import { geminiKeyPool, isPerMinuteQuotaError, isRefusedKeyError, minuteLimitCoolDownMs, refusalReason, REFUSED_COOL_DOWN_MS } from '@shared/geminiKeyPool'
 
 /** Models a key cannot use for now, and until when ("key|model"): retired for
  * that key (for good), or out of its daily quota (the free tier gives each
@@ -268,8 +268,9 @@ export function createGemini(apiKey: string): GoogleGenAI {
       } catch (error) {
         const text = message(error)
         if (isRefusedKeyError(text)) {
-          geminiKeyPool.markOut(key, REFUSED_COOL_DOWN_MS, 'refused')
-          console.warn(`[gemini] Google refused key ${keyTail(key)}; trying the next one.`)
+          const reason = refusalReason(text)
+          geminiKeyPool.markOut(key, REFUSED_COOL_DOWN_MS, 'refused', reason)
+          console.warn(`[gemini] Google refused key ${keyTail(key)} (${reason}); trying the next one.`)
         } else if (isPerMinuteQuotaError(text)) {
           geminiKeyPool.markOut(key, minuteLimitCoolDownMs(text), 'minute')
         } else {
@@ -297,7 +298,7 @@ export function createGemini(apiKey: string): GoogleGenAI {
           return uploaded
         } catch (error) {
           if (!isRefusedKeyError(message(error))) throw error
-          geminiKeyPool.markOut(key, REFUSED_COOL_DOWN_MS, 'refused')
+          geminiKeyPool.markOut(key, REFUSED_COOL_DOWN_MS, 'refused', refusalReason(message(error)))
           last = error
         }
       }

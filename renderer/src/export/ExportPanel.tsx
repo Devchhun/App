@@ -107,7 +107,7 @@ export function ExportPanel(): JSX.Element | null {
   const [visibility, setVisibility] = useState('Private')
 
   const durationSeconds = useMemo(() => computeExportDurationSeconds(sequence.clips), [sequence.clips])
-  const estimatedSizeMB = useMemo(() => estimateOutputSizeMB(durationSeconds, options), [durationSeconds, options])
+  const estimatedSizeMB = useMemo(() => estimateOutputSizeMB(durationSeconds, options, !!capabilities?.gpuEncoder), [durationSeconds, options, capabilities?.gpuEncoder])
   // The fastest frame rate among the videos used: exporting above it only
   // repeats frames -- the same motion, twice the work at 60 for a 30 fps film.
   const sourceFps = useMemo(() => {

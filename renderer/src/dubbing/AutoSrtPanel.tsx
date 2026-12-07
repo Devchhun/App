@@ -76,10 +76,17 @@ export function AutoSrtPanel({ onClose }: { onClose: () => void }): JSX.Element 
       if (rank[row.status] > rank[group.status]) group.status = row.status
       group.error ??= row.error
     }
+    // A video with lines is done even when one of its parts has none: an
+    // opening or a fight with no speech came back empty, and the whole
+    // video then read "Waiting" -- with Save SRTs greyed out over 342 lines.
+    // Stretches with no lines are what Fill gaps is for.
+    for (const group of out) if (group.status === 'waiting' && group.lines > 0) group.status = 'done'
     return out
   }, [batchRows])
   const waiting = groups.filter((g) => g.status === 'waiting' || g.status === 'failed').length
   const done = groups.filter((g) => g.status === 'done').length
+  // Anything to save: every video with lines, whatever the state of the rest.
+  const withLines = groups.filter((g) => g.lines > 0).length
 
   const clearAll = async (): Promise<void> => {
     const ok = await confirm({
@@ -158,7 +165,7 @@ export function AutoSrtPanel({ onClose }: { onClose: () => void }): JSX.Element 
           <span className="auto-srt-save">
             <button
               className="ai-dubber-remove-srt-button"
-              disabled={done === 0}
+              disabled={withLines === 0}
               onClick={() => void aiDubber.saveBatchSrts(srtJoined)}
               title={srtJoined ? 'Save ONE SRT for all the videos, joined end to end in Timeline time, into a folder' : "Save one SRT per video (in that video's own time) into a folder"}
             >

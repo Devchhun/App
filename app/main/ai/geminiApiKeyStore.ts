@@ -1,7 +1,7 @@
 import { app, safeStorage } from 'electron'
 import { join } from 'path'
 import { mkdir, readFile, unlink, writeFile } from 'fs/promises'
-import { geminiKeyPool, isRefusedKeyError, maskGeminiKey, mergeGeminiKeys, parseGeminiKeys, probeGeminiKeys, type GeminiRouterSnapshot } from '@shared/geminiKeyPool'
+import { geminiKeyPool, isRefusedKeyError, maskGeminiKey, refusalReason, mergeGeminiKeys, parseGeminiKeys, probeGeminiKeys, type GeminiRouterSnapshot } from '@shared/geminiKeyPool'
 
 function keyFilePath(): string {
   return join(app.getPath('userData'), 'gemini-key.enc')
@@ -94,9 +94,12 @@ export async function checkGeminiApiKeys(): Promise<GeminiKeyCheck[]> {
       const mask = maskGeminiKey(key)
       try {
         const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) })
-        if (response.ok) return { mask, state: 'ok', note: 'Accepted' }
+        // Listing passes for a project with no free tier: show what
+        // generating with the key said, when it was refused this run.
+        const refused = geminiKeyPool.refusedNote(key)
+        if (response.ok) return refused ? { mask, state: 'refused', note: refused } : { mask, state: 'ok', note: 'Accepted' }
         const body = await response.text().catch(() => '')
-        return isRefusedKeyError(body) || response.status === 401 || response.status === 403 ? { mask, state: 'refused', note: 'Refused by Google' } : { mask, state: 'unknown', note: `Google answered ${response.status}` }
+        return isRefusedKeyError(body) || response.status === 401 || response.status === 403 ? { mask, state: 'refused', note: refusalReason(body) } : { mask, state: 'unknown', note: `Google answered ${response.status}` }
       } catch {
         return { mask, state: 'unknown', note: 'No answer' }
       }

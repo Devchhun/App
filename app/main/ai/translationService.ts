@@ -7,6 +7,8 @@ import type { TranslateSubtitlesResult, TranslationResult } from '@shared/transl
 import type { TranscriptSegment } from '@shared/transcription'
 import { hasGeminiApiKey } from './geminiApiKeyStore'
 import { GEMINI_TRANSLATION_MODEL, translateSegmentsWithGemini } from './geminiTranslationService'
+import { readGlossary } from './translationGlossaryStore'
+import { applyGlossary } from '@shared/translationGlossary'
 
 const provider: AiProvider = new AnthropicProvider()
 
@@ -59,14 +61,17 @@ export async function translateSubtitles(requestId: string, segments: Transcript
   const apiKey = engine === 'anthropic' ? await requireApiKey() : ''
   const inputs = toSegmentInputs(segments)
   const requestedIds = new Set(inputs.map((s) => s.segmentId))
+  // The user's names-and-terms list: in the prompt, and every result made to
+  // follow it (the Gemini path does that per batch itself).
+  const glossary = await readGlossary()
 
   const controller = new AbortController()
   activeRequests.set(requestId, controller)
   try {
     const results: TranslationResult[] =
       engine === 'gemini'
-        ? await translateSegmentsWithGemini(inputs, targetLanguage, controller.signal)
-        : await provider.translateSegments(apiKey, inputs, targetLanguage, controller.signal)
+        ? await translateSegmentsWithGemini(inputs, targetLanguage, controller.signal, glossary)
+        : (await provider.translateSegments(apiKey, inputs, targetLanguage, controller.signal, glossary)).map((r) => ({ ...r, translated: applyGlossary(r.translated, glossary) }))
     const foundIds = new Set(results.map((r) => r.segmentId))
     const missingSegmentIds = [...requestedIds].filter((id) => !foundIds.has(id))
     return { translations: results, missingSegmentIds }

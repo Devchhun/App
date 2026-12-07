@@ -1,5 +1,5 @@
 import { detectBurnedSubtitles } from '../media/subtitleDetect'
-import { kiriSpeakLine, KiriTtsError, KIRI_UNREACHABLE } from '../media/kiriTts'
+import { kiriSpeakLine, kiriVoiceSampleFile, KiriTtsError, KIRI_UNREACHABLE } from '../media/kiriTts'
 import { kiriExpectedSeconds, kiriInstructions, kiriLeadInEnd, kiriRetake, kiriTakeVerdict, kiriVoiceId, kiriLetterCount, kiriTakeMissesWords, kiriWithEndMark } from '@shared/kiriTts'
 
 /** How fast each KiriTTS voice has been speaking, in letters a second, to
@@ -15,7 +15,7 @@ const OFFLINE_RETRY_MS = 10_000
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import { mkdir, readFile, rename, unlink, writeFile } from 'fs/promises'
 import { existsSync } from 'fs'
-import { analyzeEcho } from '@shared/innerVoice'
+import { analyzeEcho, cleanEchoLevel, DEFAULT_FAR_DISTANCE, DEFAULT_WHISPER_STYLE } from '@shared/innerVoice'
 import type { CastScanLine, CastScanRequest, CastScanResult } from '@shared/cast'
 import type { SpeakerGender } from '@shared/transcription'
 import { cancelCastScan, detectLineGenders, isCastScanCanceled, scanCast } from '../ai/castScanService'
@@ -27,6 +27,7 @@ import { SUPPORTED_MEDIA_EXTENSIONS } from '@shared/media'
 import { basename, join } from 'path'
 import {
   DUBBING_IPC,
+  type VoiceSpacePreviewRequest,
   type AnalyzePerformanceLine,
   type AnalyzePerformanceResult,
   type DubbingGenerationRequest,
@@ -42,6 +43,7 @@ import { cutTake, masterDubbingLine, measureSpeechSeconds, measureSpeechSpans, t
 import { stitchAudio } from '../media/audioStitch'
 import {
   applyDubbingPostFx,
+  buildDubbingPostFxFilterGraph,
   computeAutoFitSpeed,
   ensureReferenceCloneLength,
   ensureVoiceMatcherInstalled,
@@ -270,6 +272,24 @@ export function registerDubbingIpc(): void {
     }
   )
 
+  // Listen to the Echo / Far settings: the voice's kept sound (its first
+  // seconds) through the same chain a generated line gets.
+  ipcMain.handle(DUBBING_IPC.previewVoiceSpace, async (_event, args: VoiceSpacePreviewRequest): Promise<{ ok: true; url: string } | { ok: false; error: string }> => {
+    try {
+      const source = args.kiriVoice ? await kiriVoiceSampleFile(args.kiriVoice) : args.path
+      if (!source || !existsSync(source)) return { ok: false, error: 'This voice has no sound to listen to yet.' }
+      const graph = buildDubbingPostFxFilterGraph({ pitch: 0, speed: 1, volumeDb: 0, echo: args.echo?.style, echoLevel: cleanEchoLevel(args.echo?.level), echoTail: args.echo?.tail, far: args.far, whisper: args.whisper })
+      const dir = join(getMediaCacheRoot(), 'voice-space')
+      await mkdir(dir, { recursive: true })
+      const id = `voice-space-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const outputPath = join(dir, `${id}.wav`)
+      await runFfmpeg(id, ['-y', '-t', '7', '-i', source, '-vn', ...(graph ? ['-af', graph] : []), '-c:a', 'pcm_s16le', outputPath])
+      return { ok: true, url: registerMediaToken(outputPath) }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
   ipcMain.handle(DUBBING_IPC.audioUrl, async (_event, filePath: string): Promise<string | null> => (existsSync(filePath) ? registerMediaToken(filePath) : null))
   // Audio Effects: one clip's window of sound through the effect chain, into
   // a new WAV the clip then plays (shared/audioEffects.ts). The input is
@@ -398,7 +418,11 @@ export function registerDubbingIpc(): void {
           speed: segment.speed * autoFitSpeed,
           volumeDb: segment.volumeDb,
           // A thought, not a spoken line: echoed, in the style chosen.
-          echo: segment.innerVoice ? (request.echoStyle ?? true) : false
+          echo: segment.innerVoice ? (request.echoStyle ?? true) : false,
+          echoLevel: request.echoLevel,
+          echoTail: request.echoTail,
+          far: segment.farVoice ? (request.farDistance ?? DEFAULT_FAR_DISTANCE) : undefined,
+          whisper: segment.whisperVoice ? (request.whisperStyle ?? DEFAULT_WHISPER_STYLE) : undefined
         })
         const debug: DubbingLineDebug | undefined =
           report && performance

@@ -37,6 +37,21 @@ export function isRefusedKeyError(text: string): boolean {
   return /API_KEY_INVALID|API key (?:not valid|expired)|free tier is not available|PERMISSION_DENIED|UNAUTHENTICATED|CONSUMER_SUSPENDED|has been suspended|prepayment credits|credits are depleted/i.test(text)
 }
 
+/** Why Google refused a key, in a few words the user can act on. */
+export function refusalReason(text: string): string {
+  if (/free tier is not available/i.test(text)) return 'No free tier for this key\'s project: turn on billing for it in AI Studio, or use a key from another project'
+  if (/API_KEY_INVALID|API key not valid/i.test(text)) return 'Key not valid (wrong, deleted or copied incompletely)'
+  if (/API key expired/i.test(text)) return 'Key expired: make a new one in AI Studio'
+  if (/CONSUMER_SUSPENDED|has been suspended/i.test(text)) return 'Project suspended by Google'
+  if (/prepayment credits|credits are depleted/i.test(text)) return 'Prepaid credits used up'
+  if (/SERVICE_DISABLED|has not been used in project|is disabled/i.test(text)) return 'Gemini API is turned off in this key\'s project'
+  if (/API_KEY_SERVICE_BLOCKED|are blocked|API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_ANDROID_APP_BLOCKED/i.test(text)) return 'Key restricted: its API or app restrictions block the Gemini API'
+  if (/location is not supported|User location/i.test(text)) return 'Gemini API not offered in this location'
+  if (/UNAUTHENTICATED/i.test(text)) return 'Not signed in: Google did not accept this key for generating'
+  const said = /"message"\s*:\s*"([^"]{1,160})/.exec(text)?.[1] ?? text.trim().slice(0, 160)
+  return said ? `Refused by Google: ${said.replace(/(AIza|AQ\.)[\w.-]+/g, '…')}` : 'Refused by Google'
+}
+
 /** A limit that passes within minutes. The limit belongs to the key's project,
  * so another key can answer now instead of waiting. */
 export function isPerMinuteQuotaError(text: string): boolean {
@@ -62,6 +77,8 @@ export interface GeminiKeySnapshot {
   failed: number
   /** The model that last answered with this key. */
   model: string | null
+  /** Why it is out, when Google said (refused keys). */
+  note?: string
   lastAnsweredAt: number | null
 }
 
@@ -101,6 +118,7 @@ export class GeminiKeyPool {
   private lastUsed: string | null = null
   private readonly outUntil = new Map<string, number>()
   private readonly outReason = new Map<string, GeminiOutReason>()
+  private readonly outNote = new Map<string, string>()
   private readonly stats = new Map<string, { answered: number; failed: number; model: string | null; lastAnsweredAt: number | null }>()
   private events: GeminiRouterEvent[] = []
   private nextEvent = 1
@@ -123,6 +141,7 @@ export class GeminiKeyPool {
       if (!this.keys.includes(key)) {
         this.outUntil.delete(key)
         this.outReason.delete(key)
+        this.outNote.delete(key)
       }
     }
   }
@@ -155,6 +174,7 @@ export class GeminiKeyPool {
     this.current = key
     this.outUntil.delete(key)
     this.outReason.delete(key)
+    this.outNote.delete(key)
   }
 
   /** `key` answered a request. */
@@ -167,14 +187,17 @@ export class GeminiKeyPool {
     this.addEvent('answer', key, `Answered · ${model}`)
   }
 
-  markOut(key: string, forMs: number, reason: GeminiOutReason = 'quota'): void {
+  /** `note`: why, in Google's terms made short (refusalReason). */
+  markOut(key: string, forMs: number, reason: GeminiOutReason = 'quota', note?: string): void {
     // Told again while already out for this reason: one line in the log is enough.
     if (this.backAt(key) === null || this.outReason.get(key) !== reason) {
       this.statOf(key).failed++
-      this.addEvent(reason, key, OUT_TEXT[reason])
+      this.addEvent(reason, key, note ?? OUT_TEXT[reason])
     }
     this.outUntil.set(key, this.now() + forMs)
     this.outReason.set(key, reason)
+    if (note) this.outNote.set(key, note)
+    else this.outNote.delete(key)
     if (this.current === key) this.current = null
   }
 
@@ -183,6 +206,7 @@ export class GeminiKeyPool {
     if (passed) {
       this.outUntil.delete(key)
       this.outReason.delete(key)
+      this.outNote.delete(key)
     }
     this.addEvent('test', key, text)
   }
@@ -204,7 +228,8 @@ export class GeminiKeyPool {
         answered: stat.answered,
         failed: stat.failed,
         model: stat.model,
-        lastAnsweredAt: stat.lastAnsweredAt
+        lastAnsweredAt: stat.lastAnsweredAt,
+        ...(backAt !== null && this.outNote.has(key) ? { note: this.outNote.get(key) } : {})
       }
     })
     return {
@@ -228,6 +253,11 @@ export class GeminiKeyPool {
 
   private addEvent(kind: GeminiRouterEvent['kind'], key: string, text: string): void {
     this.events = [{ id: this.nextEvent++, at: this.now(), kind, mask: maskGeminiKey(key), text }, ...this.events].slice(0, MAX_EVENTS)
+  }
+
+  /** Why a key is out now (refused keys whose reason Google gave), or null. */
+  refusedNote(key: string): string | null {
+    return this.backAt(key) !== null && this.outReason.get(key) === 'refused' ? (this.outNote.get(key) ?? OUT_TEXT.refused) : null
   }
 
   /** When a key that is out comes back; null when it is not out. */
@@ -271,7 +301,7 @@ export async function probeGeminiKeys(pool: GeminiKeyPool, base: string, doFetch
         return
       }
       if (status === 200 || status === 404) pool.noteTest(key, true, 'Test passed')
-      else if (isRefusedKeyError(body) || status === 401 || status === 403) pool.markOut(key, REFUSED_COOL_DOWN_MS, 'refused')
+      else if (isRefusedKeyError(body) || status === 401 || status === 403) pool.markOut(key, REFUSED_COOL_DOWN_MS, 'refused', refusalReason(body))
       else if (status === 429 && isDailyQuotaError(body)) pool.noteTest(key, true, `Test passed · ${TEST_MODEL} is out for today, other models remain`)
       else if (status === 429) pool.markOut(key, minuteLimitCoolDownMs(body), 'minute')
       else pool.noteTest(key, false, `Test: Google answered ${status}`)

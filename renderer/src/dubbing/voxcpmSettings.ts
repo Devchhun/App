@@ -8,7 +8,7 @@
 // stale path from someone else's Downloads folder.
 
 import { DEFAULT_VOICE_TONE, type VoxCpmDevice, type DubbingEngine, type VoiceTone } from '@shared/dubbing'
-import { DEFAULT_INNER_VOICE_ECHO, isInnerVoiceEcho, type InnerVoiceEcho } from '@shared/innerVoice'
+import { cleanEchoLevel, DEFAULT_ECHO_LEVEL, DEFAULT_ECHO_TAIL, DEFAULT_FAR_DISTANCE, DEFAULT_INNER_VOICE_ECHO, isEchoTail, isFarDistance, isInnerVoiceEcho, isWhisperStyle, DEFAULT_WHISPER_STYLE, type WhisperStyle, type EchoTail, type FarDistance, type InnerVoiceEcho } from '@shared/innerVoice'
 
 export type { VoiceTone }
 
@@ -52,6 +52,13 @@ export interface VoxCpmSettings {
   kiriActing: boolean
   /** How the inner-voice lines are echoed -- see shared/innerVoice.ts. */
   echoStyle: InnerVoiceEcho
+  /** How much of it, 0..100 (50 = the usual amount). */
+  echoLevel: number
+  echoTail: EchoTail
+  /** How far away the lines marked Far are heard. */
+  farDistance: FarDistance
+  /** How the lines marked Whisper sound. */
+  whisperStyle: WhisperStyle
 }
 
 // installDir starts EMPTY on purpose. It used to be hardcoded to one
@@ -69,7 +76,11 @@ export const DEFAULT_VOXCPM_SETTINGS: VoxCpmSettings = {
   steadyPace: true,
   joinLines: false,
   kiriActing: false,
-  echoStyle: DEFAULT_INNER_VOICE_ECHO
+  echoStyle: DEFAULT_INNER_VOICE_ECHO,
+  echoLevel: DEFAULT_ECHO_LEVEL,
+  echoTail: DEFAULT_ECHO_TAIL,
+  farDistance: DEFAULT_FAR_DISTANCE,
+  whisperStyle: DEFAULT_WHISPER_STYLE
 }
 
 const DEVICES: VoxCpmDevice[] = ['auto', 'cuda', 'cpu']
@@ -98,7 +109,11 @@ export function parseStoredVoxCpmSettings(raw: string | null): VoxCpmSettings {
       steadyPace: typeof parsed.steadyPace === 'boolean' ? parsed.steadyPace : DEFAULT_VOXCPM_SETTINGS.steadyPace,
       joinLines: typeof parsed.joinLines === 'boolean' ? parsed.joinLines : DEFAULT_VOXCPM_SETTINGS.joinLines,
       kiriActing: typeof parsed.kiriActing === 'boolean' ? parsed.kiriActing : DEFAULT_VOXCPM_SETTINGS.kiriActing,
-      echoStyle: isInnerVoiceEcho(parsed.echoStyle) ? parsed.echoStyle : DEFAULT_VOXCPM_SETTINGS.echoStyle
+      echoStyle: isInnerVoiceEcho(parsed.echoStyle) ? parsed.echoStyle : DEFAULT_VOXCPM_SETTINGS.echoStyle,
+      echoLevel: cleanEchoLevel(parsed.echoLevel),
+      echoTail: isEchoTail(parsed.echoTail) ? parsed.echoTail : DEFAULT_VOXCPM_SETTINGS.echoTail,
+      farDistance: isFarDistance(parsed.farDistance) ? parsed.farDistance : DEFAULT_VOXCPM_SETTINGS.farDistance,
+      whisperStyle: isWhisperStyle(parsed.whisperStyle) ? parsed.whisperStyle : DEFAULT_VOXCPM_SETTINGS.whisperStyle
     }
   } catch {
     return DEFAULT_VOXCPM_SETTINGS

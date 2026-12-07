@@ -134,6 +134,60 @@ export function serializePanelWidths(widths: PanelWidthsState): string {
   return JSON.stringify(widths)
 }
 
+/** The side panels as the user wants them: each one's share of the window
+ * width. What is shown is worked out from these for the window as it is
+ * now (panelWidthsFor) and never written back. Kept as pixels, the widths a
+ * small window had squeezed the panels to were saved as the user's choice:
+ * maximized again, the panels stayed narrow and the Player filled the
+ * extra room with black on both sides of the video. */
+export interface PanelSharesState {
+  leftShare: number
+  rightShare: number
+}
+
+export const DEFAULT_PANEL_SHARES: PanelSharesState = { leftShare: LEFT_PANEL_WIDTH_RATIO, rightShare: RIGHT_PANEL_WIDTH_RATIO }
+
+/** A share nobody would choose (no panel, or more than the window): the default instead. */
+function cleanShare(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0.05 && value < 0.6 ? value : fallback
+}
+
+/** The widths to show for these shares in a window this wide: each share
+ * of the window within its panel's own limits, then made to fit beside the
+ * Player's minimum (fitPanelWidthsToWindow) -- a smaller window narrows the
+ * panels for as long as it is small, a bigger one gives the room back. */
+export function panelWidthsFor(shares: PanelSharesState, windowWidth: number, iconRailWidth: number): PanelWidthsState {
+  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return DEFAULT_PANEL_WIDTHS
+  const wanted = { leftWidth: clampLeftWidth(shares.leftShare * windowWidth), rightWidth: clampRightWidth(shares.rightShare * windowWidth) }
+  return fitPanelWidthsToWindow(wanted, windowWidth, iconRailWidth)
+}
+
+/** The share a width dragged to in this window stands for. */
+export function shareOfWindow(px: number, windowWidth: number, fallback: number): number {
+  return windowWidth > 0 ? cleanShare(px / windowWidth, fallback) : fallback
+}
+
+const SHARES_STORAGE_KEY = 'cae-workspace-panel-shares-v3'
+
+export function getPanelSharesStorageKey(): string {
+  return SHARES_STORAGE_KEY
+}
+
+/** Reads the stored shares; anything missing or odd is that panel's default. */
+export function parseStoredPanelShares(raw: string | null): PanelSharesState {
+  if (!raw) return DEFAULT_PANEL_SHARES
+  try {
+    const parsed = JSON.parse(raw) as Partial<PanelSharesState>
+    return { leftShare: cleanShare(parsed.leftShare, DEFAULT_PANEL_SHARES.leftShare), rightShare: cleanShare(parsed.rightShare, DEFAULT_PANEL_SHARES.rightShare) }
+  } catch {
+    return DEFAULT_PANEL_SHARES
+  }
+}
+
+export function serializePanelShares(shares: PanelSharesState): string {
+  return JSON.stringify(shares)
+}
+
 /** Builds the `.workspace` grid's `grid-template-columns` value from the
  * current panel widths -- the single source of truth both the live layout
  * and any test asserting column sizing should use. Four tracks: icon rail,

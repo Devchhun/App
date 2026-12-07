@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDownIcon, GridViewIcon, MicrophoneIcon, PlusIcon, SparkleIcon, TextToolIcon } from '../nav/icons'
 import type { Scene } from '@shared/project'
 import { kiriVoiceOf, type KiriVoice } from '@shared/kiriTts'
@@ -19,6 +19,8 @@ import { loadStoryNarratorVoiceId } from '../dubbing/savedVoices'
 import { useProject } from '../project/ProjectContext'
 import { storeRecapScript } from '../aiScript/useRecapNarration'
 import { MANGA_SUBTITLE_REASON, mangaScriptFromPassages } from './mangaScript'
+import { MAX_NUMBERED_CHAPTERS, numberedChapterLink, numberedChapters, type NumberedChapterLink } from './chapterLinks'
+import { chapterNumberOf, forgetSeries, lastRemembered, readSeries, rememberChapter, seriesKeyOf, storyBefore as storyBeforeChapter } from './seriesMemory'
 
 /** The AI Manga tab (right sidebar): already-cut manga panels in, and one
  * click puts a narrated story recap on the Timeline -- the panels three side
@@ -30,6 +32,29 @@ import { MANGA_SUBTITLE_REASON, mangaScriptFromPassages } from './mangaScript'
 const FORM_KEY = 'cae-ai-manga-form-v1'
 /** Per project: the story so far of its manga video (MangaResult.storySoFar). */
 const STORY_KEY = 'cae-ai-manga-story-v1:'
+/** The chapter being worked on, per project: link, title, panels, range. */
+const CHAPTER_KEY = 'cae-ai-manga-chapter-v1:'
+
+interface SavedChapter {
+  chapterUrl: string
+  chapterTitle: string
+  loadedUrl: string
+  comicTitle: string
+  panels: string[]
+  episodes: MangaEpisode[] | null
+  range: { from: number; to: number } | null
+  numbered: NumberedChapterLink | null
+}
+
+function readChapter(projectId: string | null): Partial<SavedChapter> {
+  try {
+    const raw = localStorage.getItem(`${CHAPTER_KEY}${projectId ?? 'draft'}`)
+    const saved = raw ? (JSON.parse(raw) as Partial<SavedChapter>) : {}
+    return saved && typeof saved === 'object' ? saved : {}
+  } catch {
+    return {}
+  }
+}
 
 interface FormState { voice: string; language: MangaLanguage; notes: string; subtitles: boolean; layout: MangaLayout; layoutPicked?: boolean; grid: 'small' | 'large'; compact: boolean }
 const DEFAULT_FORM: FormState = { voice: '', language: 'km', notes: '', subtitles: true, layout: 'single', grid: 'small', compact: false }
@@ -104,7 +129,9 @@ export function MangaPanel(): JSX.Element {
   const { openSettings } = useUiState()
   const changeAspectRatio = useChangeAspectRatio()
   const [form, setForm] = useState<FormState>(readForm)
-  const [panels, setPanels] = useState<string[]>([])
+  // What was being worked on in this project, as it was left.
+  const [saved] = useState(() => readChapter(projectId))
+  const [panels, setPanels] = useState<string[]>(() => (Array.isArray(saved.panels) ? saved.panels.filter((p) => typeof p === 'string') : []))
   const [voices, setVoices] = useState<KiriVoice[] | null>(null)
   const [voiceError, setVoiceError] = useState<string | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
@@ -114,15 +141,24 @@ export function MangaPanel(): JSX.Element {
   /** A finished job waiting for its files to come through Media. */
   const pending = useRef<(MangaResult & { backdrops: string[] }) | null>(null)
   const [placing, setPlacing] = useState(false)
-  const [chapterUrl, setChapterUrl] = useState('')
-  const [chapterTitle, setChapterTitle] = useState('')
+  const [chapterUrl, setChapterUrl] = useState(() => (typeof saved.chapterUrl === 'string' ? saved.chapterUrl : ''))
+  const [chapterTitle, setChapterTitle] = useState(() => (typeof saved.chapterTitle === 'string' ? saved.chapterTitle : ''))
   // Several chapters in one long video (MangaToon): its chapter list, the
   // range picked, the chapter whose panels are loaded, and the run.
-  const [episodes, setEpisodes] = useState<MangaEpisode[] | null>(null)
-  const [comicTitle, setComicTitle] = useState('')
-  const [range, setRange] = useState<{ from: number; to: number } | null>(null)
-  const [loadedUrl, setLoadedUrl] = useState('')
+  const [episodes, setEpisodes] = useState<MangaEpisode[] | null>(() => (Array.isArray(saved.episodes) ? saved.episodes : null))
+  const [comicTitle, setComicTitle] = useState(() => (typeof saved.comicTitle === 'string' ? saved.comicTitle : ''))
+  const [range, setRange] = useState<{ from: number; to: number } | null>(() => saved.range ?? null)
+  /** Another site's chapter link with its number in it: the chapters
+   * after it are made from it (numbered from..to boxes, not a list). */
+  const [numbered, setNumbered] = useState<NumberedChapterLink | null>(() => saved.numbered ?? null)
+  const [loadedUrl, setLoadedUrl] = useState(() => (typeof saved.loadedUrl === 'string' ? saved.loadedUrl : ''))
   const [run, setRun] = useState<{ index: number; total: number; title: string } | null>(null)
+  // The series this chapter belongs to and what is remembered of it from
+  // episodes made before (seriesMemory.ts).
+  const seriesKey = seriesKeyOf(loadedUrl || chapterUrl.trim())
+  const [memoryTick, setMemoryTick] = useState(0)
+  const series = useMemo(() => readSeries(seriesKey), [seriesKey, memoryTick])
+  const rememberedUpTo = lastRemembered(series)
   const stopRunRef = useRef(false)
   /** Resolved when a chapter's job is on the Timeline (true) or failed. */
   const placedRef = useRef<((ok: boolean) => void) | null>(null)
@@ -146,6 +182,10 @@ export function MangaPanel(): JSX.Element {
   useEffect(() => {
     try { localStorage.setItem(FORM_KEY, JSON.stringify(form)) } catch { /* only the remembered form is lost */ }
   }, [form])
+  useEffect(() => {
+    const chapter: SavedChapter = { chapterUrl, chapterTitle, loadedUrl, comicTitle, panels, episodes, range, numbered }
+    try { localStorage.setItem(`${CHAPTER_KEY}${projectId ?? 'draft'}`, JSON.stringify(chapter)) } catch { /* only the remembered chapter is lost */ }
+  }, [projectId, chapterUrl, chapterTitle, loadedUrl, comicTitle, panels, episodes, range, numbered])
   useEffect(() => window.api.manga.onProgress((event) => { if (event.jobId === jobId) setProgress(event) }), [jobId])
 
   // The account's KiriTTS voices, once.
@@ -205,6 +245,15 @@ export function MangaPanel(): JSX.Element {
     // A MangaToon link also brings its comic's chapter list, for from..to.
     setEpisodes(null)
     setRange(null)
+    setNumbered(null)
+    if (!/mangatoon\.mobi/i.test(link)) {
+      // Another site: chapters from..to by the number in the link.
+      const numberedLink = numberedChapterLink(link)
+      if (numberedLink) {
+        setNumbered(numberedLink)
+        setRange({ from: numberedLink.number, to: numberedLink.number })
+      }
+    }
     if (/mangatoon\.mobi/i.test(link)) {
       void window.api.manga.episodes(link).then((answer) => {
         if (!answer.ok || answer.episodes.length < 2) return
@@ -215,7 +264,16 @@ export function MangaPanel(): JSX.Element {
       })
     }
   }
-  const chosenChapters = episodes && range ? episodes.filter((e) => e.number >= range.from && e.number <= range.to) : []
+  const chosenChapters = range ? (episodes ? episodes.filter((e) => e.number >= range.from && e.number <= range.to) : numbered ? numberedChapters(numbered, range.from, range.to) : []) : []
+  const setRangeEnd = (end: 'from' | 'to', value: string): void => {
+    const n = Math.max(0, Math.floor(Number(value)))
+    if (!Number.isFinite(n)) return
+    setRange((r) => {
+      if (!r) return r
+      if (end === 'from') return { from: n, to: Math.min(Math.max(n, r.to), n + MAX_NUMBERED_CHAPTERS - 1) }
+      return { from: Math.min(r.from, n), to: Math.min(n, Math.min(r.from, n) + MAX_NUMBERED_CHAPTERS - 1) }
+    })
+  }
 
   const cutPanels = (): void => {
     if (panels.length) void loadScenes((id) => window.api.manga.cutScenes(id, panels), 'cutting')
@@ -224,7 +282,11 @@ export function MangaPanel(): JSX.Element {
   const generate = async (): Promise<void> => {
     if (chosenChapters.length > 1) return void makeChapters(chosenChapters)
     const before = storyBefore()
-    await makeChapter(panels, before ? { storySoFar: before, continues: true } : {})
+    const number = loadedUrl ? chapterNumberOf(loadedUrl, episodes, samePage) : null
+    if (before) return void (await makeChapter(panels, { storySoFar: before, continues: true }, number))
+    // A new episode of a series made before: told on from its story.
+    const earlier = storyBeforeChapter(series, number)
+    await makeChapter(panels, earlier ? { storySoFar: earlier.story, previously: true } : {}, number)
   }
 
   /** The story told so far in this project's manga video (the last chapter
@@ -248,7 +310,7 @@ export function MangaPanel(): JSX.Element {
 
   /** One chapter: written, voiced and placed after what is on the Timeline.
    * Resolves with the story so far once it is there (null: it failed). */
-  const makeChapter = async (paths: string[], extra: Pick<MangaRequest, 'storySoFar' | 'continues' | 'more'>): Promise<string | null> => {
+  const makeChapter = async (paths: string[], extra: Pick<MangaRequest, 'storySoFar' | 'continues' | 'more' | 'previously'>, chapterNumber: number | null = null, chapterLink = loadedUrl): Promise<string | null> => {
     if (!paths.length || !form.voice) return null
     const id = `manga-${Date.now()}`
     setJobId(id)
@@ -274,6 +336,9 @@ export function MangaPanel(): JSX.Element {
     void importPaths(jobFiles(pending.current))
     if (!(await placedOk)) return null
     rememberStory(answer.data.storySoFar ?? '')
+    // For the next episode, whenever it is made.
+    rememberChapter(seriesKeyOf(chapterLink), chapterNumber, answer.data.storySoFar ?? '', comicTitle || answer.data.title)
+    setMemoryTick((t) => t + 1)
     return answer.data.storySoFar ?? ''
   }
 
@@ -284,6 +349,10 @@ export function MangaPanel(): JSX.Element {
     stopRunRef.current = false
     let story = storyBefore()
     const continuing = !!story
+    // Not carrying on a video in this project: the series' story before
+    // the first chapter of the run, from episodes made before.
+    const earlier = continuing ? null : storyBeforeChapter(readSeries(seriesKeyOf(chapters[0]?.url ?? '')), chapters[0]?.number ?? null)
+    if (earlier) story = earlier.story
     let made = 0
     for (const [k, chapter] of chapters.entries()) {
       if (stopRunRef.current) break
@@ -307,7 +376,7 @@ export function MangaPanel(): JSX.Element {
         setLoadedUrl(chapter.url)
       }
       if (stopRunRef.current) break
-      const next = await makeChapter(paths, { storySoFar: story, continues: k > 0 || continuing, more: k < chapters.length - 1 })
+      const next = await makeChapter(paths, { storySoFar: story, continues: k > 0 || continuing, more: k < chapters.length - 1, previously: k === 0 && !!earlier }, chapter.number, chapter.url)
       if (next === null) {
         if (stopRunRef.current) break
         setError((current) => `${chapter.title}: ${current ?? 'it could not be made'} ${made} chapter(s) are on the Timeline.`)
@@ -432,6 +501,36 @@ export function MangaPanel(): JSX.Element {
             <span className="manga-studio-range-note" title="Each chapter is written by Gemini (about one request; the free key has 20 a day) and voiced by KiriTTS (credits).">
               {chosenChapters.length === 1 ? '1 chapter' : `${chosenChapters.length} chapters · one long video`}
             </span>
+          </div>
+        )}
+        {!episodes && numbered && range && (
+          <div className="manga-studio-range">
+            <span className="manga-studio-range-label">Chapters</span>
+            <input className="manga-studio-range-number" type="number" min={0} value={range.from} disabled={busy} title="First chapter" onChange={(event) => setRangeEnd('from', event.target.value)} />
+            <span className="manga-studio-range-sep">→</span>
+            <input className="manga-studio-range-number" type="number" min={0} value={range.to} disabled={busy} title={`Last chapter (up to ${MAX_NUMBERED_CHAPTERS} at once)`} onChange={(event) => setRangeEnd('to', event.target.value)} />
+            <span
+              className="manga-studio-range-note"
+              title="The links of the next chapters are made from the number in this link; a chapter that does not exist stops the run, keeping the ones already made. Each chapter is written by Gemini (about one request; the free key has 20 a day) and voiced by KiriTTS (credits)."
+            >
+              {chosenChapters.length === 1 ? '1 chapter' : `${chosenChapters.length} chapters · one long video`}
+            </span>
+          </div>
+        )}
+        {seriesKey && rememberedUpTo !== null && (
+          <div className="manga-studio-memory" title={storyBeforeChapter(series, null)?.story}>
+            <span>Remembers the story up to Chapter {rememberedUpTo} -- a new episode opens with a short reminder and keeps the same names.</span>
+            <button
+              type="button"
+              disabled={busy}
+              title="Forget what was remembered of this series (start it over)"
+              onClick={() => {
+                forgetSeries(seriesKey)
+                setMemoryTick((t) => t + 1)
+              }}
+            >
+              Forget
+            </button>
           </div>
         )}
         <div className="manga-studio-tools">

@@ -14,7 +14,7 @@ import type { AnimationIpcResult, AnimationProgress, AnimationRequest } from '@s
 import type { CrashReport } from '@shared/crash'
 import type { DetectSpeakerResult, NarrationOptimizationSettings } from '@shared/narration'
 import type { RefitClipAudioResult, PrepareReferenceClipResult, VoxCpmDevice } from '@shared/dubbing'
-import type { ValidateVoxCpmInstallResult, DubbingGenerationRequest, DubbingGenerationProgressEvent, AnalyzePerformanceLine, AnalyzePerformanceResult } from '@shared/dubbing'
+import type { ValidateVoxCpmInstallResult, VoiceSpacePreviewRequest, DubbingGenerationRequest, DubbingGenerationProgressEvent, AnalyzePerformanceLine, AnalyzePerformanceResult } from '@shared/dubbing'
 import type { RemoveVocalsResult, SpeechRange, VocalRemovalProgress } from '@shared/vocalRemoval'
 import type { ReframeAnalyzeResult, ReframeProgress } from '@shared/reframe'
 import type { TranslateSubtitlesResult, TranslationError } from '@shared/translation'
@@ -182,7 +182,7 @@ declare global {
         getCapabilities: () => Promise<ExportCapabilities>
         startExport: (requestId: string, sequence: ProjectSequence, mediaById: Record<string, {
           originalPath: string
-        }>, aspectRatio: "16:9" | "9:16" | "1:1", options: ExportOptions, overlay?: import('@shared/videoOverlay').ExportOverlay) => Promise<void>
+        }>, aspectRatio: "16:9" | "9:16" | "1:1", options: ExportOptions, overlay?: import('@shared/videoOverlay').ExportOverlay) => Promise<ExportProgress>
         cancelExport: (requestId: string) => Promise<boolean>
         openOutput: (outputPath: string) => Promise<boolean>
         writeTextFile: (dir: string, name: string, extension: string, content: string) => Promise<{ ok: true; path: string } | { ok: false; error: string }>
@@ -224,6 +224,8 @@ declare global {
         detectEchoLines: (args: { originalPath: string; lines: { id: string; startTime: number; endTime: number }[] }) => Promise<{ id: string; score: number }[]>
         /** Playable URL for a generated audio file (the voice test). */
         audioUrl: (filePath: string) => Promise<string | null>
+        /** A voice's kept sound with the echo or the distance on it. */
+        previewVoiceSpace: (request: VoiceSpacePreviewRequest) => Promise<{ ok: true; url: string } | { ok: false; error: string }>
         renderAudioEffect: (jobId: string, inputPath: string, start: number, end: number, filter: string) => Promise<{ ok: true; outputPath: string } | { ok: false; error: string }>
         detectBurnedSubtitles: (videoPath: string, lineMiddles: number[]) => Promise<{ x: number; y: number; w: number; h: number; score: number } | null>
         /** Series mode: folder picker, then one `<video name>.srt` per episode. */
@@ -259,6 +261,16 @@ declare global {
         cloneVoice: (name: string, sourcePath?: string, options?: import('@shared/kiriTts').KiriCloneOptions) => Promise<import('@shared/kiriTts').KiriCloneResult>
         pickCloneSource: () => Promise<import('@shared/kiriTts').KiriCloneSource>
         voiceSample: (voice: string) => Promise<{ ok: true; url: string } | { ok: false; error: string }>
+      }
+      geminiChat: {
+        list: () => Promise<import('@shared/geminiChat').GeminiChatAccount[]>
+        add: (name: string) => Promise<import('@shared/geminiChat').GeminiChatAccount[]>
+        rename: (id: string, name: string) => Promise<import('@shared/geminiChat').GeminiChatAccount[]>
+        remove: (id: string) => Promise<import('@shared/geminiChat').GeminiChatAccount[]>
+        open: (id: string) => Promise<import('@shared/geminiChat').GeminiChatAccount[]>
+        openInBrowser: () => Promise<void>
+        copyText: (text: string) => Promise<void>
+        pasteText: () => Promise<string>
       }
       videoStoryNarration: {
         hasApiKey: () => Promise<boolean>
@@ -318,6 +330,12 @@ declare global {
         previewTranslation: (segments: TranscriptSegment[]) => Promise<CloudRequestPreview>
         translateSubtitles: (requestId: string, segments: TranscriptSegment[], targetLanguage: string) => Promise<TranslationIpcResult<TranslateSubtitlesResult>>
         cancelTranslation: (requestId: string) => Promise<boolean>
+        /** The names-and-terms list for Translate, as typed. */
+        getGlossary: () => Promise<string>
+        /** Saves it; returns how many entries it holds. */
+        setGlossary: (text: string) => Promise<number>
+        /** The Khmer for English words left in Khmer lines (Gemini). */
+        khmerTerms: (phrases: string[], examples: Array<{ phrase: string; lines: string[] }>) => Promise<TranslationIpcResult<Array<{ from: string; to: string }>>>
       }
       reframe: {
         analyze: (jobId: string, path: string) => Promise<ReframeAnalyzeResult>

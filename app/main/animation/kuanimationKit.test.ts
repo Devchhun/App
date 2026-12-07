@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { buildFilmHtml, buildVoiceJs, captionsFromCues, captionsToSrt, extractCode, failingFile, failingLines, groupChapters, sceneSeconds, scriptCoverage, xianxiaVocabulary, kitVocabulary, loudnessEnvelope, patchRuntime, sceneSlugs, stageMoods, vocabularyText } from './kuanimationKit'
+import { RUNTIME_SCRIPTS, SOUND_FILES, buildFilmHtml, buildVoiceJs, captionsFromCues, captionsToSrt, extractCode, failingFile, failingLines, groupChapters, sceneSeconds, scriptCoverage, xianxiaVocabulary, kitVocabulary, loudnessEnvelope, patchRuntime, sceneSlugs, stageMoods, vocabularyText } from './kuanimationKit'
 
 const kit = join(__dirname, '../../../resources/kuanimation/assets')
 const read = (file: string): string => readFileSync(join(kit, file), 'utf8')
@@ -13,6 +13,14 @@ describe('kuanimation kit', () => {
     expect(stageMoods(stage, 'wash')).toEqual(expect.arrayContaining(['warm', 'night', 'storm']))
     expect(stageMoods(stage, 'haze')).toContain('warm')
     expect(stageMoods('', 'pencil')).toEqual(['warm'])
+  })
+
+  it('reads the stickman looks\' moods from stickman.js and ships its files', () => {
+    const both = read('stage.js') + '\n' + read('stickman.js')
+    for (const style of ['stick', 'stickcolor', 'board'] as const) expect(stageMoods(both, style)).toEqual(['paper', 'day', 'sunset', 'night', 'rain', 'city', 'nature', 'indoor'])
+    expect(stageMoods(both, 'pencil')).toEqual(stageMoods(read('stage.js'), 'pencil'))
+    for (const file of [...RUNTIME_SCRIPTS, ...SOUND_FILES]) expect(read(file).length).toBeGreaterThan(0)
+    expect(read('film-template.html')).toContain('<script src="stickman.js"></script>')
   })
 
   it('keeps the kit\'s own DT.draw and adds it to an older runtime', () => {

@@ -12,7 +12,7 @@ import type { NarrationSpeaker } from './narration'
 import type { DetectedSpeakerProfile, SpeakerAgeCategory, SpeakerGender } from './transcription'
 import type { DubbingLineDebug, LinePerformance } from './dubbingPerformance'
 import type { ProjectSequence } from './project'
-import type { InnerVoiceEcho, InnerVoiceSource } from './innerVoice'
+import type { EchoTail, FarDistance, InnerVoiceEcho, InnerVoiceSource, WhisperStyle } from './innerVoice'
 
 export type { NarrationSpeaker }
 
@@ -98,6 +98,11 @@ export interface DubbingSegmentState {
   /** Who decided `innerVoice` -- automatic detection never overrides a
    * choice made by hand. */
   innerVoiceSource?: InnerVoiceSource
+  /** Spoken from far away: dubbed quieter, duller and in its place
+   * (app/main/media/voiceSpace.ts's farVoiceFilter). */
+  farVoice?: boolean
+  /** Whispered: mostly breath, little voice (voiceSpace.ts's whisperFilter). */
+  whisperVoice?: boolean
   /** More voices that say this line together with its own (a crowd, two
    * people at once) -- see shared/dubbingTogether.ts. */
   togetherVoiceIds?: string[]
@@ -281,6 +286,9 @@ export const DUBBING_IPC = {
    * ORIGINAL audio (shared/innerVoice.ts's analyzeEcho) -- the inner-voice
    * lines. Local, no service. */
   detectEchoLines: 'dubbing:detectEchoLines',
+  /** A voice's kept sound with the echo or the distance on it, to hear the
+   * settings without generating a line. */
+  previewVoiceSpace: 'dubbing:previewVoiceSpace',
   /** AI Dubber's one Add button: a single dialog for video(s) and/or an
    * .srt -- the video paths to import and the SRT's text, read here. */
   pickVideosAndSrt: 'dubbing:pickVideosAndSrt',
@@ -369,6 +377,10 @@ export interface DubbingGenerationGroupSegment {
   takeNonce?: number
   /** Inner voice: the finished line gets the echo effect. */
   innerVoice?: boolean
+  /** Spoken from far away. */
+  farVoice?: boolean
+  /** Whispered. */
+  whisperVoice?: boolean
 }
 
 export interface DubbingGenerationGroup {
@@ -422,10 +434,26 @@ export interface DubbingGenerationRequest {
   /** How the inner-voice lines are echoed (shared/innerVoice.ts). Absent =
    * the default. */
   echoStyle?: InnerVoiceEcho
+  echoLevel?: number
+  echoTail?: EchoTail
+  /** How far away the lines marked Far are heard. Absent = the default. */
+  farDistance?: FarDistance
+  /** How the lines marked Whisper sound. Absent = the default. */
+  whisperStyle?: WhisperStyle
   /** Who this batch belongs to. The AI Dubber sends none; the Recap
    * narration tags its own so each side handles only its own results
    * off the shared `generationProgress` channel. */
   batchId?: string
+}
+
+/** Whose sound is heard (a KiriTTS voice's kept sample, or a recording) and
+ * with what on it. */
+export interface VoiceSpacePreviewRequest {
+  kiriVoice?: string
+  path?: string
+  echo?: { style: InnerVoiceEcho; level: number; tail: EchoTail }
+  far?: FarDistance
+  whisper?: WhisperStyle
 }
 
 export interface DubbingGenerationProgressEvent {

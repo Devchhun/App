@@ -142,6 +142,10 @@ export interface ExportCapabilities {
    * (matches the reference dialog, which always shows a real default path
    * rather than a placeholder). */
   defaultOutputDir: string
+  /** This computer exports with its graphics card's encoder (NVENC, Quick
+   * Sync or AMF): files come out bigger than the CPU encoder's at the same
+   * setting (see estimateOutputSizeMB). */
+  gpuEncoder?: boolean
 }
 
 /** Resolves an ExportResolution + the project's aspect ratio to real,
@@ -236,21 +240,42 @@ export const EXPORT_MAX_INPUTS_PER_RUN = 40
 /** Longest window, so progress and cancelling stay responsive. */
 export const EXPORT_MAX_WINDOW_SECONDS = 300
 
+/** Memory one run may hold for decoding. Every clip is its own input with
+ * its own decoder: a 4K film cut into 40 short clips held ~10 GB a run, and
+ * four runs at once filled a 32 GB machine (2026-11-08). */
+export const EXPORT_RUN_DECODE_BYTES = 3 * 1024 ** 3
+
+/** About what one video input holds while it decodes: a pool of ~24 frames
+ * (a hardware decoder's surfaces), 1.5 bytes a pixel (NV12) -- ~300 MB for
+ * 4K, ~75 MB for 1080p (smaller sources are counted as 1080p). */
+export function videoDecodeBytes(width?: number, height?: number): number {
+  const pixels = Math.max((width ?? 0) * (height ?? 0), 1920 * 1080)
+  return Math.round(pixels * 1.5 * 24)
+}
+
 /** Splits the Timeline into windows each run can take: at most
  * `maxInputs` clips (video and audio) touching a window, at most
  * `maxSeconds` long, boundaries on the frame grid -- and never inside an
  * audio clip's fade (a fade cut in two would restart). One window when the
  * whole Timeline fits. */
 export function planExportWindows(
-  clips: { startTime: number; duration: number; fadeIn?: number; fadeOut?: number; isAudio: boolean }[],
+  clips: { startTime: number; duration: number; fadeIn?: number; fadeOut?: number; isAudio: boolean; decodeBytes?: number }[],
   durationSeconds: number,
   frameRate: number,
   maxInputs = EXPORT_MAX_INPUTS_PER_RUN,
-  maxSeconds = EXPORT_MAX_WINDOW_SECONDS
+  maxSeconds = EXPORT_MAX_WINDOW_SECONDS,
+  /** Most decoding memory a window's clips may hold together (their
+   * `decodeBytes`; see videoDecodeBytes). */
+  maxDecodeBytes = Infinity
 ): ExportWindow[] {
   if (durationSeconds <= 0) return []
-  const touching = (a: number, b: number): number => clips.filter((c) => c.startTime < b && c.startTime + c.duration > a).length
-  if (touching(0, durationSeconds) <= maxInputs) return [{ start: 0, end: durationSeconds }]
+  const inWindow = (a: number, b: number) => clips.filter((c) => c.startTime < b && c.startTime + c.duration > a)
+  // Too many clips for one run, or too much to decode at once.
+  const tooMuch = (a: number, b: number): boolean => {
+    const touching = inWindow(a, b)
+    return touching.length > maxInputs || touching.reduce((sum, c) => sum + (c.decodeBytes ?? 0), 0) > maxDecodeBytes
+  }
+  if (!tooMuch(0, durationSeconds)) return [{ start: 0, end: durationSeconds }]
   const frame = 1 / frameRate
   const snap = (t: number): number => Math.round(t / frame) * frame
   // Where a boundary must not fall: inside a fade (a picture's or a sound's).
@@ -275,7 +300,7 @@ export function planExportWindows(
   let start = 0
   while (start < durationSeconds - 1e-6) {
     let length = Math.min(maxSeconds, durationSeconds - start)
-    while (length > frame && touching(start, start + length) > maxInputs) length /= 2
+    while (length > frame && tooMuch(start, start + length)) length /= 2
     let end = start + length >= durationSeconds - 1e-6 ? durationSeconds : clearOfFades(snap(start + length))
     if (end <= start + 1e-6) end = Math.min(durationSeconds, snap(start + frame * 2))
     if (end >= durationSeconds - frame / 2) end = durationSeconds
@@ -591,6 +616,9 @@ export function buildExportFilterGraph(
       }
       if (Math.abs(remainingRate - 1) > 1e-6) steps.push(`atempo=${remainingRate}`)
       if (volume !== 1) steps.push(`volume=${volume}`)
+      // Louder than recorded is held under full scale: a dub line at 300%
+      // was cut flat and crackled (the Player limits the same way).
+      if (volume > 1) steps.push(BOOST_LIMITER)
       if (clip.fadeIn) steps.push(`afade=t=in:st=0:d=${clip.fadeIn}`)
       if (clip.fadeOut) steps.push(`afade=t=out:st=${Math.max(0, clip.duration - clip.fadeOut)}:d=${clip.fadeOut}`)
       steps.push(`adelay=${Math.round(clip.startTime * 1000)}|${Math.round(clip.startTime * 1000)}`)
@@ -670,15 +698,24 @@ const APPROX_KBPS_AT_CRF23: Record<ExportResolution, number> = {
 }
 const CRF_SIZE_MULTIPLIER: Record<Exclude<ExportBitratePreset, 'custom'>, number> = { lower: 0.6, recommended: 1, higher: 1.7 }
 
+/** The graphics card's encoder at its quickest setting makes bigger files at
+ * the same quality number: two 20-minute 2K 60 fps exports at Lower came out
+ * at 11.5 and 16.6 Mbps where 5.8 was estimated ("882 MB" for 2.5 GB). */
+const GPU_SIZE_FACTOR = 2.4
+
+/** After a clip's volume above 100%: a look-ahead limiter just under full
+ * scale, with its delay taken back so the clip keeps its place and length. */
+export const BOOST_LIMITER = 'alimiter=limit=0.95:level=0:attack=3:release=60:latency=1'
+
 /** Estimated output size in MB, for display only. */
-export function estimateOutputSizeMB(durationSeconds: number, options: Pick<ExportOptions, 'resolution' | 'bitratePreset' | 'customBitrateKbps'> & { frameRate?: number }): number {
+export function estimateOutputSizeMB(durationSeconds: number, options: Pick<ExportOptions, 'resolution' | 'bitratePreset' | 'customBitrateKbps'> & { frameRate?: number }, gpuEncoder = false): number {
   // 50/60 fps holds about half as much again: a 1 h 32 min 2K 60 fps export
   // came out at 9.6 Mbps, 6.4 GB, where the 30 fps figure said 2.6 GB.
   const fpsFactor = (options.frameRate ?? 30) > 30 ? 1.6 : 1
   const kbps =
     options.bitratePreset === 'custom' && options.customBitrateKbps
       ? options.customBitrateKbps
-      : APPROX_KBPS_AT_CRF23[options.resolution] * CRF_SIZE_MULTIPLIER[options.bitratePreset === 'custom' ? 'recommended' : options.bitratePreset] * fpsFactor
+      : APPROX_KBPS_AT_CRF23[options.resolution] * CRF_SIZE_MULTIPLIER[options.bitratePreset === 'custom' ? 'recommended' : options.bitratePreset] * fpsFactor * (gpuEncoder ? GPU_SIZE_FACTOR : 1)
   const audioKbps = 192
   return ((kbps + audioKbps) * durationSeconds) / 8 / 1024
 }

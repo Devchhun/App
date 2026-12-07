@@ -47,6 +47,23 @@ function ToolPanel({ category }: { category: SettingsCategoryId }): JSX.Element 
  * at a time on the right, search across the lot) rather than one long
  * scroll, so a setting is found by narrowing rather than by reading past
  * everything else on the way to it. */
+/** Where the fireflies start, and how slowly each drifts and glows. Fixed,
+ * so the dialog looks the same every time it opens. */
+const FIREFLIES = [
+  { x: 8, y: 22, delay: 0, drift: 14, glow: 3.2, size: 4 },
+  { x: 21, y: 78, delay: 2.5, drift: 17, glow: 4.1, size: 3 },
+  { x: 34, y: 40, delay: 5, drift: 13, glow: 2.8, size: 3 },
+  { x: 47, y: 88, delay: 1.2, drift: 19, glow: 3.6, size: 4 },
+  { x: 58, y: 18, delay: 6.3, drift: 15, glow: 4.4, size: 3 },
+  { x: 66, y: 62, delay: 3.4, drift: 18, glow: 3.0, size: 5 },
+  { x: 77, y: 34, delay: 7.8, drift: 16, glow: 3.8, size: 3 },
+  { x: 86, y: 80, delay: 0.8, drift: 20, glow: 4.6, size: 4 },
+  { x: 93, y: 12, delay: 4.6, drift: 14, glow: 3.3, size: 3 },
+  { x: 14, y: 52, delay: 9, drift: 21, glow: 4.0, size: 3 },
+  { x: 52, y: 50, delay: 10.5, drift: 17, glow: 3.5, size: 3 },
+  { x: 72, y: 92, delay: 8.2, drift: 15, glow: 2.9, size: 4 }
+]
+
 export function SettingsDialog(): JSX.Element | null {
   const { settingsOpen, setSettingsOpen, settingsCategory: category, setSettingsCategory: setCategory } = useUiState()
   const [search, setSearch] = useState('')
@@ -64,6 +81,13 @@ export function SettingsDialog(): JSX.Element | null {
   return (
     <div className="modal-overlay" onClick={() => setSettingsOpen(false)}>
       <div className="modal-panel settings-dialog" onClick={(e) => e.stopPropagation()}>
+        {/* Dots, and a few slow lights drifting over them like fireflies --
+            behind everything, never in the way of a click. */}
+        <div className="settings-fireflies" aria-hidden="true">
+          {FIREFLIES.map((f, i) => (
+            <span key={i} style={{ left: `${f.x}%`, top: `${f.y}%`, animationDelay: `${f.delay}s, ${f.delay / 2}s`, animationDuration: `${f.drift}s, ${f.glow}s`, ['--size' as string]: `${f.size}px` }} />
+          ))}
+        </div>
         <div className="settings-dialog-head">
           <span className="settings-dialog-title">
             <SettingsIcon size={16} />

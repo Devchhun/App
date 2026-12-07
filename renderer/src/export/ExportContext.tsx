@@ -67,15 +67,19 @@ export function ExportProvider({ children }: { children: ReactNode }): JSX.Eleme
     if (!result.canceled && result.path) setOptionsState((prev) => ({ ...prev, outputDir: result.path! }))
   }, [])
 
-  useEffect(() => {
-    return window.api.export.onProgress((p) => {
-      if (currentRequestId.current !== p.requestId) return
-      setProgress(p)
-      if (p.status === 'success') setPhase('success')
-      else if (p.status === 'error') setPhase('error')
-      else if (p.status === 'canceled') setPhase('canceled')
-    })
+  /** A progress or the ending of the export shown. Once it has ended, later
+   * messages of it change nothing (the ending arrives twice: as a message
+   * and as the answer to the start). */
+  const ended = useRef<string | null>(null)
+  const apply = useCallback((p: ExportProgress) => {
+    if (currentRequestId.current !== p.requestId || ended.current === p.requestId) return
+    setProgress(p)
+    if (p.status === 'exporting') return
+    ended.current = p.requestId
+    setPhase(p.status)
   }, [])
+
+  useEffect(() => window.api.export.onProgress(apply), [apply])
 
   const startExport = useCallback(
     (sequence: ProjectSequence, mediaById: Record<string, { originalPath: string }>, aspectRatio: '16:9' | '9:16' | '1:1', overlay?: ExportOverlay) => {
@@ -83,14 +87,25 @@ export function ExportProvider({ children }: { children: ReactNode }): JSX.Eleme
       currentRequestId.current = requestId
       setPhase('exporting')
       setProgress({ requestId, percent: 0, status: 'exporting' })
-      void window.api.export.startExport(requestId, sequence, mediaById, aspectRatio, options, overlay)
+      void window.api.export
+        .startExport(requestId, sequence, mediaById, aspectRatio, options, overlay)
+        .then((outcome) => {
+          if (outcome) apply(outcome)
+        })
+        .catch((err: unknown) => apply({ requestId, percent: 0, status: 'error', message: err instanceof Error ? err.message : String(err) }))
     },
-    [options]
+    [options, apply]
   )
 
+  // Cancel always gets the dialog back: when nothing answers within a few
+  // seconds (the export already over, its ending lost), it is shown as
+  // canceled -- never a dialog that cannot be closed.
   const cancelExport = useCallback(() => {
-    if (currentRequestId.current) void window.api.export.cancelExport(currentRequestId.current)
-  }, [])
+    const requestId = currentRequestId.current
+    if (!requestId) return
+    void window.api.export.cancelExport(requestId)
+    window.setTimeout(() => apply({ requestId, percent: 0, status: 'canceled', message: 'Export canceled' }), 4000)
+  }, [apply])
 
   const value = useMemo<ExportContextValue>(
     () => ({

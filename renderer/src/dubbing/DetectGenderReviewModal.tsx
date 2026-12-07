@@ -8,7 +8,9 @@ import { savedVoiceId } from './savedVoices'
 import { useKiriVoices, kiriVoiceToModel } from './useKiriVoices'
 import { parseStoredVoxCpmSettings, getVoxCpmSettingsStorageKey } from './voxcpmSettings'
 import { TOGETHER_MAX_EXTRA } from '@shared/dubbingTogether'
+import { carriesTick } from '@shared/innerVoice'
 import { saveReviewPlace } from './detectGenderResume'
+import { VoiceSpaceSettings } from './VoiceSpaceSettings'
 import { useVoicePreview } from './useVoicePreview'
 
 /** Which voices the review lists: the user's cloned voices only (KiriTTS
@@ -26,6 +28,31 @@ try {
   for (const [story, picks] of Object.entries(saved)) pickedByStory.set(story, picks)
 } catch {
   // No colours carried over: the review opens plain.
+}
+
+/** The Echo / Far ticks left on: carried from line to line until taken off
+ * (and through closing the review, while the app is open), per story. */
+interface StickyTicks {
+  echo: boolean
+  far: boolean
+  whisper: boolean
+}
+const STICKY_KEY = 'cae-detect-gender-sticky-v1'
+function loadSticky(story: string): StickyTicks {
+  try {
+    const saved = (JSON.parse(sessionStorage.getItem(STICKY_KEY) ?? '{}') as Record<string, Partial<StickyTicks>>)[story]
+    return { echo: !!saved?.echo, far: !!saved?.far, whisper: !!saved?.whisper }
+  } catch {
+    return { echo: false, far: false, whisper: false }
+  }
+}
+function saveSticky(story: string, ticks: StickyTicks): void {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(STICKY_KEY) ?? '{}') as Record<string, StickyTicks>
+    sessionStorage.setItem(STICKY_KEY, JSON.stringify({ ...all, [story]: ticks }))
+  } catch {
+    // Kept in memory only.
+  }
 }
 
 const VOICE_TAB_KEY = 'cae-detect-gender-voice-tab'
@@ -90,6 +117,13 @@ export function DetectGenderReviewModal({ initialIndex, onClose }: Props): JSX.E
   /** "Speak together" switched on for the line shown, before it has a
    * second voice (a line that has one shows it on by itself). */
   const [togetherOpen, setTogetherOpen] = useState(false)
+  const [sticky, setStickyState] = useState<StickyTicks>(() => loadSticky(storyKey))
+  const [spaceOpen, setSpaceOpen] = useState(false)
+  const setSticky = (patch: Partial<StickyTicks>): void => {
+    const next = { ...sticky, ...patch }
+    setStickyState(next)
+    saveSticky(storyKey, next)
+  }
   useEffect(() => () => {
     if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current)
   }, [])
@@ -201,6 +235,15 @@ export function DetectGenderReviewModal({ initialIndex, onClose }: Props): JSX.E
       return
     }
     setTogetherOpen(false)
+    // A tick left on goes with the review to the next line.
+    const reached = next > index ? segments[next] : undefined
+    if (reached) {
+      const line = aiDubber.getSegmentState(reached.id)
+      const alreadyReviewed = !!pickedHere[reached.id]
+      if (carriesTick(sticky.echo, { decidedByHand: line.innerVoiceSource === 'manual', alreadyReviewed, on: aiDubber.isInnerVoice(reached.id) })) aiDubber.setSegmentInnerVoice(reached.id, true)
+      if (carriesTick(sticky.far, { decidedByHand: line.farVoice !== undefined, alreadyReviewed, on: !!line.farVoice })) aiDubber.setSegmentFarVoice(reached.id, true)
+      if (carriesTick(sticky.whisper, { decidedByHand: line.whisperVoice !== undefined, alreadyReviewed, on: !!line.whisperVoice })) aiDubber.setSegmentWhisperVoice(reached.id, true)
+    }
     setIndex(Math.max(0, next))
   }
 
@@ -225,6 +268,8 @@ export function DetectGenderReviewModal({ initialIndex, onClose }: Props): JSX.E
 
   // A thought, not a line said aloud: Generate gives it the echo.
   const echoOn = aiDubber.isInnerVoice(segment.id)
+  const farOn = !!segmentState.farVoice
+  const whisperOn = !!segmentState.whisperVoice
   // Several people saying the line at once: its own voice (1) and the
   // others picked here, generated one over the other. While this is on, a
   // click adds or takes away a voice and the review stays on the line.
@@ -353,10 +398,35 @@ export function DetectGenderReviewModal({ initialIndex, onClose }: Props): JSX.E
               <button
                 className={`detect-gender-option-button${echoOn ? ' detect-gender-option-button-on' : ''}`}
                 aria-pressed={echoOn}
-                title="A voice in the character's mind (a thought): Generate adds an echo to this line."
-                onClick={() => aiDubber.setSegmentInnerVoice(segment.id, !echoOn)}
+                title="A voice in the character's mind (a thought): Generate adds an echo. Stays on for the next lines until you take it off."
+                onClick={() => {
+                  aiDubber.setSegmentInnerVoice(segment.id, !echoOn)
+                  setSticky({ echo: !echoOn })
+                }}
               >
-                <span aria-hidden="true">{echoOn ? '☑' : '☐'}</span> Echo <small>inner voice</small>
+                <span aria-hidden="true">{echoOn ? '☑' : '☐'}</span> Echo <small>{sticky.echo && echoOn ? 'stays on' : 'inner voice'}</small>
+              </button>
+              <button
+                className={`detect-gender-option-button${farOn ? ' detect-gender-option-button-on' : ''}`}
+                aria-pressed={farOn}
+                title="The character speaks from far away: Generate makes the line quieter, duller and in its place, as in a film. Stays on for the next lines until you take it off."
+                onClick={() => {
+                  aiDubber.setSegmentFarVoice(segment.id, !farOn)
+                  setSticky({ far: !farOn })
+                }}
+              >
+                <span aria-hidden="true">{farOn ? '☑' : '☐'}</span> Far <small>{sticky.far && farOn ? 'stays on' : 'from a distance'}</small>
+              </button>
+              <button
+                className={`detect-gender-option-button${whisperOn ? ' detect-gender-option-button-on' : ''}`}
+                aria-pressed={whisperOn}
+                title="The character whispers: Generate turns the line into breath, quiet and hardly any voice. Stays on for the next lines until you take it off."
+                onClick={() => {
+                  aiDubber.setSegmentWhisperVoice(segment.id, !whisperOn)
+                  setSticky({ whisper: !whisperOn })
+                }}
+              >
+                <span aria-hidden="true">{whisperOn ? '☑' : '☐'}</span> Whisper <small>{sticky.whisper && whisperOn ? 'stays on' : 'breath'}</small>
               </button>
               <button
                 className={`detect-gender-option-button${together ? ' detect-gender-option-button-on' : ''}`}
@@ -366,7 +436,27 @@ export function DetectGenderReviewModal({ initialIndex, onClose }: Props): JSX.E
               >
                 <span aria-hidden="true">{together ? '☑' : '☐'}</span> Speak together <small>{together ? `${togetherCount} of ${TOGETHER_MAX_EXTRA + 1} voices` : 'many voices'}</small>
               </button>
+              <button
+                className={`detect-gender-option-button detect-gender-space-button${spaceOpen ? ' detect-gender-option-button-on' : ''}`}
+                aria-expanded={spaceOpen}
+                aria-label="Echo and distance settings"
+                title="Echo and distance settings"
+                onClick={() => setSpaceOpen(!spaceOpen)}
+              >
+                ⚙
+              </button>
             </div>
+            {spaceOpen && (
+              <div className="detect-gender-space-panel">
+                <VoiceSpaceSettings
+                  voiceIds={[segmentState.voiceId, lastPickRef.current.male, lastPickRef.current.female, ...allVoices.map((v) => v.id)].filter((id): id is string => !!id)}
+                  onListen={() => {
+                    stopHearing()
+                    videoRef.current?.pause()
+                  }}
+                />
+              </div>
+            )}
             {together && (
               <div className="detect-gender-together-bar">
                 {/* The voices picked so far, in order -- the list below may be

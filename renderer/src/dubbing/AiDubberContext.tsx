@@ -5,6 +5,7 @@ import type { AutoSrtTextSource, DetectSpeakersResult, SpeakerAgeCategory, Speak
 import type { MediaItem } from '@shared/media'
 import { createEmptySequence, type ProjectSequence, type TimelineClip } from '@shared/project'
 import { parseSrtToSegments, transcriptSegmentsToSrt } from '@shared/srt'
+import { applyGlossary, parseGlossary } from '@shared/translationGlossary'
 import { restoreDubbingWorkspace, splitDubbingSrt } from '@shared/dubbingSrt'
 import {
   createDefaultDubbingWorkspaceState,
@@ -206,6 +207,12 @@ export interface AiDubberContextValue {
   /** A line is a thought (inner voice) and is dubbed with an echo -- set by
    * hand; automatic detection leaves it alone from then on. */
   setSegmentInnerVoice: (segmentId: string, on: boolean) => void
+  /** A line is spoken from far away. Like the echo, a line already
+   * generated is made again by the next Generate. */
+  setSegmentFarVoice: (segmentId: string, on: boolean) => void
+  /** A line is whispered. Like the echo, a line already generated is made
+   * again by the next Generate. */
+  setSegmentWhisperVoice: (segmentId: string, on: boolean) => void
   /** The voices that say a line together with its own (none: the line is
    * one voice again) -- see shared/dubbingTogether.ts. */
   setSegmentTogetherVoices: (segmentId: string, voiceIds: string[]) => void
@@ -219,6 +226,9 @@ export interface AiDubberContextValue {
   /** Generates just this line (with the take it belongs to) again, with a
    * new performance seed -- a different take of the same performance. */
   regenerateSegment: (segmentId: string) => void
+  /** These lines' words changed (Translate, Terms > Fix lines): a voice
+   * already made says the old words, so Generate Dubbing makes them again. */
+  markLinesChanged: (segmentIds: string[]) => void
   /** Makes this line's voice now with the given engine (whatever engine
    * Settings has), as a new take; `voiceId` also becomes the line's voice.
    * The Timeline's right-click "Generate with ..." on a subtitle. */
@@ -707,13 +717,35 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
       }))
       setPendingVideoId(null)
 
+      // A Khmer SRT made elsewhere gets the user's names-and-terms list
+      // (Translate > Terms) straight away: unwanted words replaced, names
+      // left in English written the user's way. Only lines already in
+      // Khmer -- a Chinese or English SRT is left for Translate.
+      void (window.api.translation.getGlossary?.() ?? Promise.resolve(''))
+        .then((text) => {
+          const entries = parseGlossary(text)
+          if (entries.length === 0) return
+          const fixes = new Map<string, string>()
+          for (const seg of parsedSegments) {
+            if (!/[\u1780-\u17FF]/.test(seg.text)) continue
+            const fixed = applyGlossary(seg.text, entries)
+            if (fixed !== seg.text) fixes.set(seg.id, fixed)
+          }
+          // One update for all of them (one per line copied the list each time).
+          if (fixes.size === 0) return
+          updateImportedTranscript(params.videoMediaId, (current) =>
+            current ? { ...current, segments: current.segments.map((seg) => (fixes.has(seg.id) ? { ...seg, editedText: fixes.get(seg.id)! } : seg)) } : transcript
+          )
+        })
+        .catch(() => undefined)
+
       const issueWarnings = issues.map((i) => `Segment ${i.blockIndex + 1}: ${i.reason}`)
       if (restored?.mismatch) {
         issueWarnings.push(`This SRT's saved voice setup was for ${dubbingData!.lines.length} lines but it now has ${cues.length} -- lines were matched in order; check the voices.`)
       }
       return { segmentCount: parsedSegments.length, warnings: issueWarnings }
     },
-    [setImportedTranscript, selectMedia, bringTimelineTo]
+    [setImportedTranscript, selectMedia, bringTimelineTo, updateImportedTranscript]
   )
 
   const prepareDetectedWorkspace = useCallback(
@@ -752,12 +784,27 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
     [state.videoMediaId, transcripts, setImportedTranscript]
   )
 
+  const markLinesChanged = useCallback((segmentIds: string[]) => {
+    setState((prev) => {
+      let changed = false
+      const next = { ...prev.segments }
+      for (const id of segmentIds) {
+        const seg = next[id]
+        if (seg?.status !== 'generated') continue
+        next[id] = { ...seg, status: seg.voiceId ? 'voice-assigned' : 'pending' }
+        changed = true
+      }
+      return changed ? { ...prev, segments: next } : prev
+    })
+  }, [])
+
   const updateSegmentText = useCallback(
     (segmentId: string, text: string) => {
       if (!state.videoMediaId) return
       updateTranscriptSegmentText(state.videoMediaId, segmentId, text)
+      markLinesChanged([segmentId])
     },
-    [state.videoMediaId, updateTranscriptSegmentText]
+    [state.videoMediaId, updateTranscriptSegmentText, markLinesChanged]
   )
 
   const updateSegmentTiming = useCallback(
@@ -1571,6 +1618,8 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
         performance: performanceOf(seg.id),
         takeNonce: segState.takeNonce ?? 0,
         innerVoice: effectiveInnerVoice(segState, seg),
+        farVoice: !!segState.farVoice,
+        whisperVoice: !!segState.whisperVoice,
         // The other voices of a line said together, each as the engine
         // can speak it (the same rule as the line's own voice).
         together: [
@@ -1628,7 +1677,9 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
         performance: unit.performance,
         lineKey: part ? togetherPartId(unit.leaderId, part) : unit.leaderId,
         takeNonce: unit.takeNonce,
-        innerVoice: unit.innerVoice
+        innerVoice: unit.innerVoice,
+        farVoice: unit.farVoice,
+        whisperVoice: unit.whisperVoice
       }))
       // A named voice the user recorded (see savedVoices.ts). It has no
       // catalog entry and no control prompt -- it IS its reference clip, so
@@ -1685,7 +1736,7 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
       return { ...prev, segments: next, generationProgress: { completed: 0, total: units.length }, generationError: undefined, generationNote }
     })
 
-    void window.api.dubbing.generateBatch({ engine: settings.engine, installDir: settings.installDir, device: settings.device, pitchMatch: settings.pitchMatch, tone: settings.tone, steadyPace: settings.steadyPace, kiriActing: settings.kiriActing, echoStyle: settings.echoStyle, groups })
+    void window.api.dubbing.generateBatch({ engine: settings.engine, installDir: settings.installDir, device: settings.device, pitchMatch: settings.pitchMatch, tone: settings.tone, steadyPace: settings.steadyPace, kiriActing: settings.kiriActing, echoStyle: settings.echoStyle, echoLevel: settings.echoLevel, echoTail: settings.echoTail, farDistance: settings.farDistance, whisperStyle: settings.whisperStyle, groups })
   }, [segments, state.speakers, state.customVoiceReferenceAudioPath, state.customVoiceReferenceText])
 
   // Only what is not made yet: a run stopped part-way, lines that failed,
@@ -1841,10 +1892,27 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
   const dismissAnalysisMessage = useCallback(() => setAnalysisMessage(null), [])
 
   const setSegmentInnerVoice = useCallback((segmentId: string, on: boolean) => {
-    setState((prev) => ({
-      ...prev,
-      segments: { ...prev.segments, [segmentId]: { ...(prev.segments[segmentId] ?? defaultDubbingSegmentState(segmentId)), innerVoice: on, innerVoiceSource: 'manual' } }
-    }))
+    setState((prev) => {
+      const line = prev.segments[segmentId] ?? defaultDubbingSegmentState(segmentId)
+      const changed = !!line.innerVoice !== on
+      return { ...prev, segments: { ...prev.segments, [segmentId]: { ...line, innerVoice: on, innerVoiceSource: 'manual', ...(changed && line.status === 'generated' ? { status: 'voice-assigned' as const } : {}) } } }
+    })
+  }, [])
+
+  const setSegmentFarVoice = useCallback((segmentId: string, on: boolean) => {
+    setState((prev) => {
+      const line = prev.segments[segmentId] ?? defaultDubbingSegmentState(segmentId)
+      if (!!line.farVoice === on) return prev
+      return { ...prev, segments: { ...prev.segments, [segmentId]: { ...line, farVoice: on, ...(line.status === 'generated' ? { status: 'voice-assigned' as const } : {}) } } }
+    })
+  }, [])
+
+  const setSegmentWhisperVoice = useCallback((segmentId: string, on: boolean) => {
+    setState((prev) => {
+      const line = prev.segments[segmentId] ?? defaultDubbingSegmentState(segmentId)
+      if (!!line.whisperVoice === on) return prev
+      return { ...prev, segments: { ...prev.segments, [segmentId]: { ...line, whisperVoice: on, ...(line.status === 'generated' ? { status: 'voice-assigned' as const } : {}) } } }
+    })
   }, [])
 
   const isInnerVoice = useCallback(
@@ -2906,10 +2974,19 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
       const videos = [...new Map(parts.map((part) => [part.mediaId, nameOf(part.mediaId, part.clipId)])).values()]
       files = under.length > 0 ? [{ fileName: seriesSrtFileName(videos), srtText: transcriptSegmentsToSrt(under) }] : []
     } else {
-      files = parts
-        .map((part) => ({ part, lines: partLocalSegments(all, part) }))
+      // One file per VIDEO: the parts of one video (Video Sync and cuts
+      // split a film into several clips) go into its one SRT, in the
+      // video's own time. Saved part by part, every part wrote the same
+      // "<video>.srt" and only the last part's lines were left.
+      const byVideo = new Map<string, { name: string; lines: TranscriptSegment[] }>()
+      for (const part of parts) {
+        const entry = byVideo.get(part.mediaId) ?? { name: nameOf(part.mediaId, part.clipId), lines: [] }
+        entry.lines.push(...partLocalSegments(all, part))
+        byVideo.set(part.mediaId, entry)
+      }
+      files = [...byVideo.values()]
         .filter(({ lines }) => lines.length > 0)
-        .map(({ part, lines }) => ({ fileName: episodeSrtFileName(nameOf(part.mediaId, part.clipId)), srtText: transcriptSegmentsToSrt(lines) }))
+        .map(({ name, lines }) => ({ fileName: episodeSrtFileName(name), srtText: transcriptSegmentsToSrt([...lines].sort((a, b) => a.startTime - b.startTime || a.endTime - b.endTime)) }))
     }
     if (files.length === 0) {
       setBatchMessage('No video has subtitles yet -- run Auto SRT first.')
@@ -3194,11 +3271,14 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
       setSegmentPerformance,
       resetSegmentPerformance,
       setSegmentInnerVoice,
+      setSegmentFarVoice,
+      setSegmentWhisperVoice,
       setSegmentTogetherVoices,
       isInnerVoice,
       detectInnerVoices,
       innerVoiceRunning,
       regenerateSegment,
+      markLinesChanged,
       generateSegmentWith,
       generateSegmentsWith,
       cancelGeneration,
@@ -3287,11 +3367,14 @@ export function AiDubberProvider({ children }: { children: ReactNode }): JSX.Ele
       setSegmentPerformance,
       resetSegmentPerformance,
       setSegmentInnerVoice,
+      setSegmentFarVoice,
+      setSegmentWhisperVoice,
       setSegmentTogetherVoices,
       isInnerVoice,
       detectInnerVoices,
       innerVoiceRunning,
       regenerateSegment,
+      markLinesChanged,
       generateSegmentWith,
       generateSegmentsWith,
       cancelGeneration,

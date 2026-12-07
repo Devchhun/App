@@ -8,6 +8,8 @@ import { loadSavedVoices, savedVoiceId } from './savedVoices'
 import { EmotionChip, LineDebugView, LinePerformanceEditor } from './LinePerformanceEditor'
 import { EpisodeBar, EpisodeList } from './EpisodePanel'
 import { SubtitleOverlayPanel } from './SubtitleOverlayPanel'
+import { TranslationTermsPanel } from './TranslationTermsPanel'
+import { finishKhmerLines, type FinishKhmerResult } from './finishKhmerLines'
 import { CloudConsentModal } from '../suggestions/CloudConsentModal'
 import { useConfirm } from '../ui/ConfirmDialog'
 import type { CloudRequestPreview } from '@shared/suggestions'
@@ -82,6 +84,16 @@ function MaskIcon(): JSX.Element {
     <svg width={14} height={14} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M3.5 4.5c4.2 1.4 8.8 1.4 13 0v5.2c0 3.6-2.9 6.8-6.5 6.8s-6.5-3.2-6.5-6.8z" />
       <path d="M7 9.2c.6-.5 1.4-.5 2 0M11 9.2c.6-.5 1.4-.5 2 0M7.6 12.6c1.4 1 3.4 1 4.8 0" />
+    </svg>
+  )
+}
+
+/** Terms' icon: an open book (the names-and-terms list). */
+function BookIcon(): JSX.Element {
+  return (
+    <svg width={14} height={14} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M10 5.5C8.4 4.3 6 4 3 4.3v10.6c3-.3 5.4 0 7 1.2 1.6-1.2 4-1.5 7-1.2V4.3c-3-.3-5.4 0-7 1.2z" />
+      <path d="M10 5.5v10.6" />
     </svg>
   )
 }
@@ -183,6 +195,8 @@ interface SubtitleRowActions {
   setVoice: (segmentId: string, voiceId: string) => void
   setControl: (segmentId: string, field: 'pitch' | 'speed' | 'volumeDb', value: number) => void
   setInnerVoice: (segmentId: string, on: boolean) => void
+  setFarVoice: (segmentId: string, on: boolean) => void
+  setWhisperVoice: (segmentId: string, on: boolean) => void
 }
 
 /** One subtitle line. Memoized: with thousands of lines (a whole series in
@@ -254,7 +268,33 @@ const SubtitleRow = memo(function SubtitleRow({
           💭
         </button>
       )}
+      {segState.farVoice && (
+        <button className="ai-dubber-inner-voice-badge" title="Spoken from far away. Click: a line spoken close by." onClick={() => actions.setFarVoice(segment.id, false)}>
+          ⛰
+        </button>
+      )}
+      {segState.whisperVoice && (
+        <button className="ai-dubber-inner-voice-badge" title="Whispered. Click: a line said aloud." onClick={() => actions.setWhisperVoice(segment.id, false)}>
+          🤫
+        </button>
+      )}
       <span className="ai-dubber-row-actions">
+        <button
+          className={`ai-dubber-row-icon-button ai-dubber-inner-voice-button${segState.whisperVoice ? ' ai-dubber-inner-voice-on' : ''}`}
+          title={segState.whisperVoice ? 'Whispered. Click: a line said aloud.' : 'Click: whispered (mostly breath).'}
+          aria-pressed={!!segState.whisperVoice}
+          onClick={() => actions.setWhisperVoice(segment.id, !segState.whisperVoice)}
+        >
+          🤫
+        </button>
+        <button
+          className={`ai-dubber-row-icon-button ai-dubber-inner-voice-button${segState.farVoice ? ' ai-dubber-inner-voice-on' : ''}`}
+          title={segState.farVoice ? 'Spoken from far away. Click: a line spoken close by.' : 'Click: spoken from far away.'}
+          aria-pressed={!!segState.farVoice}
+          onClick={() => actions.setFarVoice(segment.id, !segState.farVoice)}
+        >
+          ⛰
+        </button>
         <button
           className={`ai-dubber-row-icon-button ai-dubber-inner-voice-button${innerVoice ? ' ai-dubber-inner-voice-on' : ''}`}
           title={innerVoice ? 'Inner voice (a thought) -- dubbed with an echo. Click: a normal spoken line.' : 'Spoken line. Click: inner voice (a thought), dubbed with an echo.'}
@@ -353,7 +393,16 @@ function AiDubberSubtitleEditor(): JSX.Element {
   // this only when the playing line changes.
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
   const [playingSegmentId, setPlayingSegmentId] = useState<string | null>(null)
-  const { updateSegmentText } = useTranscript()
+  const { updateSegmentText, updateImportedTranscript, transcripts } = useTranscript()
+  /** Many lines' text in one update: one update per line copied the whole
+   * list each time (3000 lines fixed = 9 million copies). */
+  const setLineTexts = (mediaId: string, texts: Map<string, string>): void => {
+    if (texts.size === 0 || !transcripts[mediaId]) return
+    updateImportedTranscript(mediaId, (current) => ({
+      ...current!,
+      segments: current!.segments.map((seg) => (texts.has(seg.id) ? { ...seg, editedText: texts.get(seg.id)! } : seg))
+    }))
+  }
   const confirm = useConfirm()
   // Read straight from storage (see savedVoices.ts) -- the Voice Model panel
   // owns this list; this panel only needs it to label its own rows.
@@ -366,6 +415,13 @@ function AiDubberSubtitleEditor(): JSX.Element {
   /** Debug view: what generation did per line (prompt, seed, scores).
    * Remembered per machine; off by default. */
   const [showOverlayPanel, setShowOverlayPanel] = useState(false)
+  // On a screen of ordinary height, Sub & Blur and the subtitle list do not
+  // both fit: the list made way for nothing and the settings were cut off
+  // under it. While Sub & Blur is open there, the list steps aside and the
+  // settings get the whole panel; it comes back when Sub & Blur closes.
+  const shortScreen = useShortScreen()
+  const overlayFocus = showOverlayPanel && shortScreen
+  const [showTermsPanel, setShowTermsPanel] = useState(false)
   const [showDebug, setShowDebug] = useState<boolean>(() => {
     try {
       return localStorage.getItem('cae-dubber-debug-v1') === '1'
@@ -435,7 +491,9 @@ function AiDubberSubtitleEditor(): JSX.Element {
       remove: (id) => aiDubberRef.current.removeSubtitle(id),
       setVoice: (id, voiceId) => aiDubberRef.current.setSegmentVoice(id, voiceId),
       setControl: (id, field, value) => aiDubberRef.current.setSegmentControl(id, field, value),
-      setInnerVoice: (id, on) => aiDubberRef.current.setSegmentInnerVoice(id, on)
+      setInnerVoice: (id, on) => aiDubberRef.current.setSegmentInnerVoice(id, on),
+      setFarVoice: (id, on) => aiDubberRef.current.setSegmentFarVoice(id, on),
+      setWhisperVoice: (id, on) => aiDubberRef.current.setSegmentWhisperVoice(id, on)
     }),
     [seekTo, setPlaying, toggleExpanded]
   )
@@ -459,18 +517,43 @@ function AiDubberSubtitleEditor(): JSX.Element {
           setTranslationError(result.error.message)
           return
         }
-        for (const { segmentId, translated } of result.data.translations) {
-          updateSegmentText(videoMediaId, segmentId, translated)
-        }
-        if (result.data.missingSegmentIds.length > 0) {
-          setTranslationError(`${result.data.missingSegmentIds.length} line(s) were not translated -- left unchanged.`)
-        }
+        setLineTexts(videoMediaId, new Map(result.data.translations.map((t) => [t.segmentId, t.translated])))
+        aiDubber.markLinesChanged(result.data.translations.map((t) => t.segmentId))
+        const notes: string[] = []
+        if (result.data.missingSegmentIds.length > 0) notes.push(`${result.data.missingSegmentIds.length} line(s) were not translated -- left unchanged.`)
+        const report = (): void => setTranslationError(notes.length ? notes.join(' ') : null)
+        // Any English the model still left (a name it did not know) is
+        // written in Khmer too -- the same step as Terms > Fix lines.
+        const lines = result.data.translations.map((t) => ({ id: t.segmentId, text: t.translated }))
+        if (!lines.some((line) => /[A-Za-z]/.test(line.text))) return report()
+        return finishKhmerLines(lines)
+          .then((finished) => {
+            setLineTexts(videoMediaId, finished.fixes)
+            if (finished.leftover.length) notes.push(`English left: ${finished.leftover.slice(0, 6).join(', ')}${finished.error ? ` (${finished.error})` : ''} -- see Terms.`)
+          })
+          .catch((error: unknown) => {
+            notes.push(`English names were not written in Khmer: ${error instanceof Error ? error.message : String(error)}`)
+          })
+          .then(report)
       })
       .finally(() => setTranslating(false))
   }
 
+  /** Terms > Fix lines: the names-and-terms list applied to the lines
+   * already here, and English still left written in Khmer (Gemini, see
+   * finishKhmerLines.ts). */
+  const fixLinesWithGlossary = async (): Promise<FinishKhmerResult | null> => {
+    const videoMediaId = aiDubber.state.videoMediaId
+    if (!videoMediaId) return null
+    const finished = await finishKhmerLines(aiDubber.segments.map((segment) => ({ id: segment.id, text: segment.editedText ?? segment.text })))
+    setLineTexts(videoMediaId, finished.fixes)
+    // Their voices said the old words: Generate Dubbing makes these again.
+    aiDubber.markLinesChanged([...finished.fixes.keys()])
+    return finished
+  }
+
   return (
-    <div className="ai-dubber-editor">
+    <div className={`ai-dubber-editor${overlayFocus ? ' ai-dubber-editor-overlay-focus' : ''}`}>
       <div className="panel-fixed-head">
         <div className="ai-dubber-editor-header-row">
           <h2>
@@ -490,6 +573,14 @@ function AiDubberSubtitleEditor(): JSX.Element {
           <button className="ai-dubber-tool ai-dubber-tool-blue" title="Translate every subtitle into Khmer" onClick={() => void handleTranslateClick()} disabled={translating}>
             <GlobeIcon size={14} />
             <span>{translating ? 'Translating…' : 'Translate'}</span>
+          </button>
+          <button
+            className={`ai-dubber-tool ai-dubber-tool-blue${showTermsPanel ? ' ai-dubber-tool-on' : ''}`}
+            title="Names & terms: your own list (Wang Lin = វ៉ាងលីន) that Translate always follows"
+            onClick={() => setShowTermsPanel((v) => !v)}
+          >
+            <BookIcon />
+            <span>Terms</span>
           </button>
           <button
             className="ai-dubber-tool ai-dubber-tool-amber"
@@ -544,6 +635,7 @@ function AiDubberSubtitleEditor(): JSX.Element {
             <span>Clear SRT</span>
           </button>
         </div>
+        {showTermsPanel && <TranslationTermsPanel onClose={() => setShowTermsPanel(false)} onFixLines={fixLinesWithGlossary} />}
         {showOverlayPanel && <SubtitleOverlayPanel onClose={() => setShowOverlayPanel(false)} />}
         {translationError && <div className="voiceover-recorder-error">{translationError}</div>}
         {aiDubber.analysisMessage && (
@@ -619,6 +711,22 @@ function AiDubberSubtitleEditor(): JSX.Element {
       )}
     </div>
   )
+}
+
+/** A window no taller than an ordinary laptop or 1080p screen. */
+const SHORT_SCREEN_QUERY = '(max-height: 1100px)'
+
+function useShortScreen(): boolean {
+  const [short, setShort] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(SHORT_SCREEN_QUERY).matches)
+  useEffect(() => {
+    const query = window.matchMedia?.(SHORT_SCREEN_QUERY)
+    if (!query) return
+    const onChange = (): void => setShort(query.matches)
+    onChange()
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return short
 }
 
 function SpeakerCharacterList(): JSX.Element {

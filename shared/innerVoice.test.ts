@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeEcho, ECHO_SCORE_THRESHOLD, effectiveInnerVoice, innerVoiceFromText } from './innerVoice'
+import { analyzeEcho, ECHO_SCORE_THRESHOLD, effectiveInnerVoice, innerVoiceFromText, carriesTick, echoLevelDb } from './innerVoice'
 
 const RATE = 8000
 
@@ -70,4 +70,22 @@ describe('which lines are dubbed as an inner voice', () => {
     expect(effectiveInnerVoice({ innerVoice: false, innerVoiceSource: 'manual' }, { text: '（怎么办）', innerVoice: true })).toBe(false)
     expect(effectiveInnerVoice({ innerVoice: true, innerVoiceSource: 'manual' }, spoken)).toBe(true)
   })
+})
+
+describe('Detect Gender ticks that stay on', () => {
+  const plain = { decidedByHand: false, alreadyReviewed: false, on: false }
+  it('reach the next undecided line, and no line already decided or reviewed', () => {
+    expect(carriesTick(true, plain)).toBe(true)
+    expect(carriesTick(false, plain)).toBe(false)
+    expect(carriesTick(true, { ...plain, decidedByHand: true })).toBe(false)
+    expect(carriesTick(true, { ...plain, alreadyReviewed: true })).toBe(false)
+    expect(carriesTick(true, { ...plain, on: true })).toBe(false)
+  })
+})
+
+it('echo amount: 50 is the usual amount, kept within 0..100', () => {
+  expect(echoLevelDb(50)).toBe(0)
+  expect(echoLevelDb(undefined)).toBe(0)
+  expect(echoLevelDb(0)).toBe(-12)
+  expect(echoLevelDb(500)).toBe(12)
 })

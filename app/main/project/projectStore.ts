@@ -183,6 +183,10 @@ async function summarize(filePath: string): Promise<ProjectSummary | null> {
     const media = parsed.media ?? []
     const cover = parsed.coverPath && existsSync(parsed.coverPath) ? parsed.coverPath : undefined
     const firstThumb = cover ?? media.find((m) => m.thumbnailPath && existsSync(m.thumbnailPath))?.thumbnailPath
+    // The Home banner's moving picture: the first video, its smaller proxy
+    // when there is one.
+    const firstVideo = media.find((m) => m.kind === 'video' && m.assetType !== 'image' && ((m.proxyPath && existsSync(m.proxyPath)) || (m.originalPath && existsSync(m.originalPath))))
+    const previewVideo = firstVideo ? (firstVideo.proxyPath && existsSync(firstVideo.proxyPath) ? firstVideo.proxyPath : firstVideo.originalPath) : undefined
     return {
       id: parsed.id,
       name: parsed.name,
@@ -192,6 +196,7 @@ async function summarize(filePath: string): Promise<ProjectSummary | null> {
       clipCount: clips.length,
       mediaCount: media.length,
       thumbnailUrl: firstThumb ? registerMediaToken(firstThumb) : undefined,
+      previewVideoUrl: previewVideo ? registerMediaToken(previewVideo) : undefined,
       sizeBytes: info.size
     }
   } catch {

@@ -17,7 +17,12 @@ import {
   RIGHT_PANEL_MAX,
   RIGHT_PANEL_DEFAULT,
   PLAYER_MIN,
-  type PanelWidthsState
+  type PanelWidthsState,
+  DEFAULT_PANEL_SHARES,
+  panelWidthsFor,
+  parseStoredPanelShares,
+  serializePanelShares,
+  shareOfWindow
 } from './workspaceLayout'
 
 describe('1. clampLeftWidth / clampRightWidth', () => {
@@ -155,5 +160,35 @@ describe('computeSplitterOffsets', () => {
   it('clamps offsets the same way buildWorkspaceGridColumns does, staying consistent with an out-of-range stored width', () => {
     const { leftSplitterLeft } = computeSplitterOffsets({ leftWidth: 9999, rightWidth: -50 }, 72)
     expect(leftSplitterLeft).toBe(72 + LEFT_PANEL_MAX)
+  })
+})
+
+describe('panel shares (regression: maximizing after a small window left both side panels squeezed and the Player full of black)', () => {
+  const rail = 88
+  it('a small window narrows the panels only while it is small: maximized again they are as wide as before', () => {
+    const shares = DEFAULT_PANEL_SHARES
+    const big = panelWidthsFor(shares, 2560, rail)
+    const small = panelWidthsFor(shares, 1450, rail)
+    expect(small.leftWidth).toBeLessThan(big.leftWidth)
+    expect(small.rightWidth).toBeLessThan(big.rightWidth)
+    // The shares never change on resize: the same shares give the same big widths back.
+    expect(panelWidthsFor(shares, 2560, rail)).toEqual(big)
+    expect(big.leftWidth).toBeCloseTo(2560 * 0.24, 0)
+    expect(big.rightWidth).toBeCloseTo(2560 * 0.21, 0)
+  })
+  it('keeps the Player at its minimum in a small window', () => {
+    const w = panelWidthsFor(DEFAULT_PANEL_SHARES, 1366, rail)
+    expect(1366 - rail - w.leftWidth - w.rightWidth).toBeGreaterThanOrEqual(PLAYER_MIN - 1)
+  })
+  it('a width dragged to is kept as its share of the window', () => {
+    const share = shareOfWindow(640, 2560, 0.24)
+    expect(share).toBeCloseTo(0.25, 5)
+    expect(panelWidthsFor({ leftShare: share, rightShare: 0.21 }, 2560, rail).leftWidth).toBeCloseTo(640, 0)
+  })
+  it('reads stored shares, with each odd or missing one falling back to its default', () => {
+    expect(parseStoredPanelShares(serializePanelShares({ leftShare: 0.3, rightShare: 0.2 }))).toEqual({ leftShare: 0.3, rightShare: 0.2 })
+    expect(parseStoredPanelShares('{"leftShare": 5}')).toEqual(DEFAULT_PANEL_SHARES)
+    expect(parseStoredPanelShares('not json')).toEqual(DEFAULT_PANEL_SHARES)
+    expect(parseStoredPanelShares(null)).toEqual(DEFAULT_PANEL_SHARES)
   })
 })

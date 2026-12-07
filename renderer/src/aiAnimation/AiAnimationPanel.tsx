@@ -173,9 +173,8 @@ export function AiAnimationPanel(): JSX.Element {
   const canStart = form.source === 'script' ? scriptLength > 0 && !scriptTooLong : form.brief.trim().length > 0
 
   return (
-    <section className="video-story-recap video-story-recap-open">
+    <section className="video-story-recap video-story-recap-open ai-animation-panel">
       <div className="video-story-panel-title">
-        <span className="video-story-title-icon">✦</span>
         <span><strong>AI Animation</strong><small>A topic or your own script in, a narrated animated film out</small></span>
       </div>
       <div className="video-story-controls ai-animation">
@@ -219,14 +218,25 @@ export function AiAnimationPanel(): JSX.Element {
               <button key={style.id} type="button" title={style.hint} disabled={busy} className={form.style === style.id ? 'ai-animation-chip active' : 'ai-animation-chip'} onClick={() => patch({ style: style.id })}>{style.label}</button>
             ))}
           </div>
+          <small className="ai-animation-style-hint">{ANIMATION_STYLES.find((style) => style.id === form.style)?.hint}</small>
         </div>
 
-        <label className="ai-animation-field">
-          <span>Narrator voice</span>
-          <select className="ai-animation-select" value={form.voice} disabled={busy} onChange={(event) => patch({ voice: event.target.value })}>
-            {ANIMATION_VOICES.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
-          </select>
-        </label>
+        <div className="ai-animation-row">
+          <label className="ai-animation-field">
+            <span>Narrator voice</span>
+            <select className="ai-animation-select" value={form.voice} disabled={busy} onChange={(event) => patch({ voice: event.target.value })}>
+              {ANIMATION_VOICES.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+            </select>
+          </label>
+          <div className="ai-animation-field">
+            <span>Quality</span>
+            <div className="ai-animation-segments">
+              {([1280, 1920] as const).map((width) => (
+                <button key={width} type="button" disabled={busy} title={width === 1280 ? 'Faster to make' : 'Sharper, takes longer'} className={form.width === width ? 'ai-animation-chip active' : 'ai-animation-chip'} onClick={() => patch({ width })}>{width === 1280 ? '720p' : '1080p'}</button>
+              ))}
+            </div>
+          </div>
+        </div>
 
         {form.source === 'topic' && (
           <div className="ai-animation-field">
@@ -238,25 +248,19 @@ export function AiAnimationPanel(): JSX.Element {
             </div>
           </div>
         )}
-        <div className="ai-animation-field">
-          <span>Quality</span>
-          <div className="ai-animation-segments">
-            {([1280, 1920] as const).map((width) => (
-              <button key={width} type="button" disabled={busy} title={width === 1280 ? 'Faster to make' : 'Sharper, takes longer'} className={form.width === width ? 'ai-animation-chip active' : 'ai-animation-chip'} onClick={() => patch({ width })}>{width === 1280 ? '720p' : '1080p'}</button>
-            ))}
-          </div>
-        </div>
 
-        <label className="video-story-auto">
-          <input type="checkbox" checked={form.music} disabled={busy} onChange={(event) => patch({ music: event.target.checked })} />
-          <span className="video-story-switch" aria-hidden><span /></span>
-          <span className="video-story-auto-copy"><strong>Music &amp; sound effects</strong><small>Mood music under the voice, sounds on the action</small></span>
-        </label>
-        <label className="video-story-auto">
-          <input type="checkbox" checked={form.burnSubtitles} disabled={busy} onChange={(event) => patch({ burnSubtitles: event.target.checked })} />
-          <span className="video-story-switch" aria-hidden><span /></span>
-          <span className="video-story-auto-copy"><strong>Subtitles on the video</strong><small>{form.burnSubtitles ? 'Drawn into the picture; an SRT is saved too' : 'Picture only; use the SRT as captions'}</small></span>
-        </label>
+        <div className="ai-animation-toggles">
+          <label className="video-story-auto">
+            <input type="checkbox" checked={form.music} disabled={busy} onChange={(event) => patch({ music: event.target.checked })} />
+            <span className="video-story-switch" aria-hidden><span /></span>
+            <span className="video-story-auto-copy"><strong>Music &amp; sound effects</strong><small>Mood music under the voice, sounds on the action</small></span>
+          </label>
+          <label className="video-story-auto">
+            <input type="checkbox" checked={form.burnSubtitles} disabled={busy} onChange={(event) => patch({ burnSubtitles: event.target.checked })} />
+            <span className="video-story-switch" aria-hidden><span /></span>
+            <span className="video-story-auto-copy"><strong>Subtitles on the video</strong><small>{form.burnSubtitles ? 'Drawn into the picture; an SRT is saved too' : 'Picture only; use the SRT as captions'}</small></span>
+          </label>
+        </div>
 
         {busy && progress && (
           <div className="video-story-progress video-story-progress-visible">
@@ -269,7 +273,7 @@ export function AiAnimationPanel(): JSX.Element {
         {error && <div className="voiceover-recorder-error">{error}</div>}
 
         <div className="video-story-actions">
-          <button className="video-story-analyze-button" disabled={busy || !canStart} onClick={() => void generate()}><span>✦</span>{busy ? 'Working…' : result ? 'Make Another Film' : 'Make Film'}</button>
+          <button className="video-story-analyze-button" disabled={busy || !canStart} onClick={() => void generate()}>{busy ? 'Working…' : result ? 'Make Another Film' : 'Make Film'}</button>
           {jobId && <button className="video-story-cancel-button" onClick={() => void window.api.aiAnimation.cancel(jobId)}>Cancel</button>}
         </div>
         {failedFolder && !busy && (

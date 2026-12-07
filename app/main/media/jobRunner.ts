@@ -57,6 +57,9 @@ export interface RunFfmpegOptions {
   totalDurationSeconds?: number
   /** Collect raw stdout bytes instead of parsing `-progress` key=value lines (used for PCM decode). */
   captureStdout?: boolean
+  /** The +faststart pass began: the whole file is read and written again,
+   * with no progress lines of its own. */
+  onSecondPass?: () => void
 }
 
 export interface RunFfmpegResult {
@@ -142,7 +145,10 @@ export function runFfmpeg(jobId: string, args: string[], options: RunFfmpegOptio
 
     proc.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString()
-      if (text.includes('Starting second pass')) stallMs = FASTSTART_STALL_TIMEOUT_MS
+      if (text.includes('Starting second pass')) {
+        stallMs = FASTSTART_STALL_TIMEOUT_MS
+        options.onSecondPass?.()
+      }
       armStall()
       stderr += text
       if (stderr.length > 8000) stderr = stderr.slice(-8000)

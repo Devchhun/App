@@ -392,15 +392,14 @@ export function VideoStoryRecapControls(): JSX.Element {
   return (
     <section className="video-story-recap video-story-recap-open">
       <div className="video-story-panel-title">
-        <span className="video-story-title-icon">✦</span>
-        <span><strong>AI Video Story Narration</strong><small>Turn video and subtitles into a Khmer recap</small></span>
+        <span><strong>Story Narration</strong><small>A Khmer recap from the video and its subtitles</small></span>
       </div>
       <div className="video-story-controls">
         <div className="video-story-sources">
           <div className={`video-story-source-card${video ? ' ready' : ''}`}>
             <span className="video-story-source-step">1</span>
             <span className="video-story-source-copy"><strong>Video</strong><small title={videoLabel}>{videoLabel}</small></span>
-            <span className="video-story-source-status">{video ? '✓' : '—'}</span>
+            <span className="video-story-source-status">{video ? '✓' : ''}</span>
           </div>
           <div className={`video-story-source-card${hasSrt ? ' ready' : ''}`}>
             <span className="video-story-source-step">2</span>
@@ -408,12 +407,12 @@ export function VideoStoryRecapControls(): JSX.Element {
             <button className="video-story-srt-button" type="button" disabled={!video || !!jobId} onClick={() => void addSrt()}>{hasSrt ? 'Replace' : 'Add'}</button>
           </div>
         </div>
-        <label className="video-story-context-label"><span>Character Name Lock / Story Context <em>Recommended</em></span><textarea value={activeCharacterContext} disabled={!!jobId} placeholder={'One character per line, for example:\nCanonical name = exact name; aliases: alternate names; identifying detail\nSecond character = exact name; confirmed relationship to first character'} onChange={(event) => setStory((current) => current.videoMediaId === activeVideoId
+        <label className="video-story-context-label"><span>Character names <em>Recommended</em></span><textarea value={activeCharacterContext} disabled={!!jobId} placeholder={'One character per line:\nName = exact name; aliases; who they are'} onChange={(event) => setStory((current) => current.videoMediaId === activeVideoId
           ? { ...current, characterContext: event.target.value }
           : { videoMediaId: activeVideoId, characterContext: event.target.value, scenes: [] })} /></label>
         <div className="story-photos">
           <div className="story-photos-head">
-            <strong>Story &amp; Characters</strong>
+            <strong>Story &amp; faces</strong>
             <em>Optional</em>
           </div>
           <p className="story-photos-hint">The story name and character faces help Gemini tell who is who. Saved for every episode.</p>
@@ -461,7 +460,7 @@ export function VideoStoryRecapControls(): JSX.Element {
         </div>}
         {error && <div className="voiceover-recorder-error">{error}</div>}
         <div className="video-story-actions">
-          <button className="video-story-analyze-button" disabled={!video || !hasSrt || !!jobId} onClick={() => void analyze()}><span>✦</span>{jobId ? 'Working…' : outline ? 'Analyze Again' : 'Analyze Story'}</button>
+          <button className="video-story-analyze-button" disabled={!video || !hasSrt || !!jobId} onClick={() => void analyze()}>{jobId ? 'Working…' : outline ? 'Analyze again' : 'Analyze story'}</button>
           {jobId && <button className="video-story-cancel-button" onClick={() => void window.api.videoStoryNarration.cancel(jobId)}>Cancel</button>}
           {scenes.length > 0 && <div className="video-story-result-actions">
             <button className="video-story-regenerate-button" disabled={selectedIndex < 0 || regenerating} onClick={() => void regenerate()}>
@@ -511,7 +510,7 @@ export function VideoStoryRecapControls(): JSX.Element {
               ))}
             </div>
             <button className="video-story-analyze-button story-outline-write" disabled={!!jobId || !outline.beats.some((beat) => beat.include)} onClick={() => void writeScript()}>
-              <span>✦</span>{jobId ? 'Working…' : scenes.length > 0 ? 'Write Script Again' : 'Write Script'}
+              {jobId ? 'Working…' : scenes.length > 0 ? 'Write script again' : 'Write script'}
             </button>
           </div>
         )}

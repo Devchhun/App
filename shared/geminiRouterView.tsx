@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useRef, useState, type CSSProperties
 import type { GeminiKeyState, GeminiRouterEvent, GeminiRouterSnapshot } from './geminiKeyPool'
 import { declutter, defaultPanelBox, fitCamera, fitPanelBox, globeRadius, HOME_CAMERA, homePosition, HUB_HOME, linkPath, mapScale, nodeRadius, panCamera, PANEL_MIN, project, unproject, wrapLon, zoomCamera, type GeoPoint, type PanelBox, type RouterCamera, type RouterMode, type RouterPanelId } from './geminiRouterGeo'
 import { COUNTRY_LABELS, LAND_GRID_BITS, LAND_GRID_STEP, LAND_RINGS } from './geminiWorldData'
+import { RouterBrain } from './geminiRouterBrain'
 import './geminiRouter.css'
 
 /** The Router screen, the same on the computer and the phone: the world fills
@@ -47,9 +48,13 @@ interface Scene {
 
 type PanelPlaces = Partial<Record<RouterPanelId, PanelBox>>
 
+/** brain: the AI brain fed by the keys' lines (the first look); world: the map or globe. */
+type RouterView = 'brain' | 'world'
+
 interface SavedLayout {
   scene?: Scene
   places?: PanelPlaces
+  view?: RouterView
 }
 
 const homeScene = (): Scene => ({ mode: 'map', cameras: { globe: { ...HOME_CAMERA.globe }, map: { ...HOME_CAMERA.map } }, positions: {} })
@@ -490,7 +495,7 @@ function RouterMap({ snapshot, selected, onSelect, onReady }: { snapshot: Gemini
 
 /** A panel over the world: drag it by its title, size it by its corner. It is
  * only as tall as what it holds. On a phone the panels stack under the world. */
-function Panel({ id, title, box, stageHeight, floating, z, onFront, onPlace, onDone, children }: { id: RouterPanelId; title: string; box: PanelBox; stageHeight: number; floating: boolean; z: number; onFront: () => void; onPlace: (box: PanelBox) => void; onDone: () => void; children: ReactNode }): JSX.Element {
+function Panel({ id, title, box, stageHeight, floating, z, onFront, onPlace, onDone, onHide, children }: { id: RouterPanelId; title: string; box: PanelBox; stageHeight: number; floating: boolean; z: number; onFront: () => void; onPlace: (box: PanelBox) => void; onDone: () => void; onHide: () => void; children: ReactNode }): JSX.Element {
   const element = useRef<HTMLElement>(null)
   const drag = useRef<{ kind: 'move' | 'size'; x: number; y: number; from: PanelBox } | null>(null)
   const begin = (kind: 'move' | 'size') => (event: ReactPointerEvent<HTMLElement>): void => {
@@ -538,6 +543,7 @@ function Panel({ id, title, box, stageHeight, floating, z, onFront, onPlace, onD
         }}
       >
         {title}
+        <button className="grt-win-hide" aria-label={`Hide ${title}`} title="Hide" onPointerDown={(event) => event.stopPropagation()} onClick={onHide}>×</button>
       </header>
       <div className="grt-win-body">{children}</div>
       {floating && <span className="grt-win-grip" aria-hidden onPointerDown={begin('size')} onPointerMove={moveTo} onPointerUp={end} onPointerCancel={end} />}
@@ -596,16 +602,45 @@ export interface GeminiRouterViewProps {
   onTest: () => void
   onClose: () => void
   closeLabel?: string
+  /** More buttons for the header, before Reset. */
+  headerExtra?: ReactNode
+  /** One more view beside Brain, Map and Globe, filling the stage the same
+   * way (the desktop's Gemini Chat). */
+  extraView?: { label: string; title?: string; content: ReactNode }
 }
 
 const PANEL_ORDER: RouterPanelId[] = ['keys', 'activity']
 
-export function GeminiRouterView({ snapshot, testing, onTest, onClose, closeLabel = 'Close Router' }: GeminiRouterViewProps): JSX.Element {
+export function GeminiRouterView({ snapshot, testing, onTest, onClose, closeLabel = 'Close Router', headerExtra, extraView }: GeminiRouterViewProps): JSX.Element {
   const [selected, setSelected] = useState<number | null>(null)
+  // The panels stay out of the way until asked for.
+  const [shown, setShown] = useState<Record<RouterPanelId, boolean>>({ keys: false, activity: false })
+  const toggle = (id: RouterPanelId): void => setShown((now) => ({ ...now, [id]: !now[id] }))
+  const hide = (id: RouterPanelId) => (): void => setShown((now) => ({ ...now, [id]: false }))
+  /** A key picked on the brain or the map opens the list at it. */
+  const pick = (index: number | null): void => {
+    setSelected(index)
+    if (index !== null) setShown((now) => (now.keys ? now : { ...now, keys: true }))
+  }
   const [places, setPlaces] = useState<PanelPlaces>(readPlaces)
   const placesRef = useRef(places)
   const [order, setOrder] = useState<RouterPanelId[]>(PANEL_ORDER)
   const [map, setMap] = useState<RouterMapHandle | null>(null)
+  const [view, setView] = useState<RouterView | 'extra'>(() => (readLayout().view === 'world' ? 'world' : 'brain'))
+  const showBrain = (): void => {
+    setView('brain')
+    setMap(null)
+    writeLayout({ view: 'brain' })
+  }
+  const showWorld = (mode: RouterMode): void => {
+    if (view === 'world' && map) {
+      map.setMode(mode)
+      return
+    }
+    // The map is made afresh: it starts from what is saved.
+    writeLayout({ view: 'world', scene: { ...readScene(), mode } })
+    setView('world')
+  }
   const stage = useRef<HTMLDivElement>(null)
   const [stageSize, setStageSize] = useState({ width: 1200, height: 700 })
   const [floating, setFloating] = useState(() => typeof window === 'undefined' || window.innerWidth > PHONE_WIDTH)
@@ -641,7 +676,12 @@ export function GeminiRouterView({ snapshot, testing, onTest, onClose, closeLabe
     setOrder(PANEL_ORDER)
     writeLayout({ places: {} })
   }
-  const panelProps = (id: RouterPanelId) => ({ id, box: boxOf(id), stageHeight: stageSize.height, floating, z: 10 + order.indexOf(id), onFront: () => front(id), onPlace: (box: PanelBox) => place(id, box), onDone: savePlaces })
+  const panelProps = (id: RouterPanelId) => ({ id, box: boxOf(id), stageHeight: stageSize.height, floating, z: 10 + order.indexOf(id), onFront: () => front(id), onPlace: (box: PanelBox) => place(id, box), onDone: savePlaces, onHide: hide(id) })
+
+  useEffect(() => {
+    if (selected === null || !shown.keys) return
+    stage.current?.querySelector('.grt-keys > .is-selected')?.scrollIntoView({ block: 'nearest' })
+  }, [selected, shown.keys])
 
   return (
     <div className="grt">
@@ -652,17 +692,35 @@ export function GeminiRouterView({ snapshot, testing, onTest, onClose, closeLabe
         </span>
         <span className="grt-head-gap" />
         <div className="grt-seg" role="group" aria-label="View">
-          <button className={map?.mode === 'map' ? 'is-on' : ''} aria-pressed={map?.mode === 'map'} onClick={() => map?.setMode('map')}>Map</button>
-          <button className={map?.mode === 'globe' ? 'is-on' : ''} aria-pressed={map?.mode === 'globe'} onClick={() => map?.setMode('globe')}>Globe</button>
+          <button className={view === 'brain' ? 'is-on' : ''} aria-pressed={view === 'brain'} onClick={showBrain}>Brain</button>
+          <button className={view === 'world' && map?.mode === 'map' ? 'is-on' : ''} aria-pressed={view === 'world' && map?.mode === 'map'} onClick={() => showWorld('map')}>Map</button>
+          <button className={view === 'world' && map?.mode === 'globe' ? 'is-on' : ''} aria-pressed={view === 'world' && map?.mode === 'globe'} onClick={() => showWorld('globe')}>Globe</button>
+          {extraView && (
+            <button className={view === 'extra' ? 'is-on' : ''} aria-pressed={view === 'extra'} title={extraView.title} onClick={() => {
+              setView('extra')
+              setMap(null)
+            }}>{extraView.label}</button>
+          )}
         </div>
+        {view !== 'extra' && <div className="grt-seg" role="group" aria-label="Panels">
+          <button className={shown.keys ? 'is-on' : ''} aria-pressed={shown.keys} onClick={() => toggle('keys')}>Keys</button>
+          <button className={shown.activity ? 'is-on' : ''} aria-pressed={shown.activity} onClick={() => toggle('activity')}>Activity</button>
+        </div>}
+        {headerExtra}
         <button className="grt-btn" title="Put the keys, the view and the panels back" onClick={reset}>Reset</button>
         <button className="grt-btn grt-close" onClick={onClose} aria-label={closeLabel}>×</button>
       </header>
 
       <div className="grt-stage" ref={stage}>
-        <RouterMap snapshot={snapshot} selected={selected} onSelect={setSelected} onReady={setMap} />
+        {view === 'extra' && extraView ? (
+          extraView.content
+        ) : view === 'brain' ? (
+          <RouterBrain keys={keys} answered={snapshot.answered} selected={selected} onSelect={pick} />
+        ) : (
+          <RouterMap snapshot={snapshot} selected={selected} onSelect={pick} onReady={setMap} />
+        )}
 
-        <Panel {...panelProps('keys')} title="Keys">
+        {view !== 'extra' && shown.keys && <Panel {...panelProps('keys')} title="Keys">
           <ul className="grt-keys">
             {keys.map((key, i) => {
               const isSelected = selected === i
@@ -690,9 +748,9 @@ export function GeminiRouterView({ snapshot, testing, onTest, onClose, closeLabe
             <button className="grt-test" title="Asks each key for one word: up to one request from each" disabled={testing || keys.length === 0} onClick={onTest}>{testing ? 'Testing…' : 'Test all keys'}</button>
             <small>{snapshot.answered} answered, {snapshot.moves} moved since {clock(snapshot.since).slice(0, 5)}</small>
           </div>
-        </Panel>
+        </Panel>}
 
-        <Panel {...panelProps('activity')} title="Activity">
+        {view !== 'extra' && shown.activity && <Panel {...panelProps('activity')} title="Activity">
           {events.length === 0 ? (
             <p className="grt-quiet">Nothing yet.</p>
           ) : (
@@ -706,7 +764,7 @@ export function GeminiRouterView({ snapshot, testing, onTest, onClose, closeLabe
               ))}
             </ol>
           )}
-        </Panel>
+        </Panel>}
       </div>
     </div>
   )

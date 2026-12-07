@@ -6,12 +6,17 @@ import { secondsToSrtTimestamp } from '@shared/srt'
  * of Electron/fs so it can be tested. */
 
 /** The runtime scripts film.html loads, in order (film-template.html). */
-export const RUNTIME_SCRIPTS = ['kuanimation.js', 'brush.js', 'stage.js', 'cast.js', 'props.js', 'action.js', 'cinema.js', 'fx.js', 'chibi.js', 'director.js']
+export const RUNTIME_SCRIPTS = ['kuanimation.js', 'brush.js', 'stage.js', 'cast.js', 'props.js', 'action.js', 'cinema.js', 'fx.js', 'chibi.js', 'director.js', 'stickman.js']
 
-const MOOD_TABLE: Record<AnimationStyle, string> = { pencil: 'PENCIL_MOODS', wash: 'WASH_MOODS', haze: 'HAZE_MOODS', paper: 'MOODS', marker: 'MOODS' }
+/** Recorded sound effects (CC0) score.js plays where it has one; copied
+ * with score.js when the film has music. */
+export const SOUND_FILES = ['score.js', 'sfx-bank.js', 'sfx-bank-CREDITS.txt']
 
-/** The backdrop moods a style knows, read from stage.js itself so a newer
- * kit's moods are picked up without touching this code. */
+const MOOD_TABLE: Record<AnimationStyle, string> = { pencil: 'PENCIL_MOODS', wash: 'WASH_MOODS', haze: 'HAZE_MOODS', paper: 'MOODS', marker: 'MOODS', stick: 'STICK_MOODS', stickcolor: 'STICK_MOODS', board: 'STICK_MOODS' }
+
+/** The backdrop moods a style knows, read from the kit's source itself
+ * (stage.js, plus stickman.js for the stick looks) so a newer kit's moods
+ * are picked up without touching this code. */
 export function stageMoods(stageSource: string, style: AnimationStyle): string[] {
   const table = MOOD_TABLE[style]
   const start = stageSource.search(new RegExp(`\\bconst ${table}\\s*=\\s*\\{`))

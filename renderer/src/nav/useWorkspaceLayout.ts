@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  DEFAULT_PANEL_WIDTHS,
+  DEFAULT_PANEL_SHARES,
   LEFT_PANEL_MIN,
   PLAYER_MIN,
   RIGHT_PANEL_MIN,
   clampLeftWidth,
   clampRightWidth,
-  defaultPanelWidthsForWindow,
-  fitPanelWidthsToWindow,
-  getPanelWidthsStorageKey,
-  parseStoredPanelWidths,
-  serializePanelWidths,
+  getPanelSharesStorageKey,
+  panelWidthsFor,
+  parseStoredPanelShares,
+  serializePanelShares,
+  shareOfWindow,
+  type PanelSharesState,
   type PanelWidthsState
 } from './workspaceLayout'
 
@@ -20,11 +21,22 @@ import {
  * panel instead of touching the window edge and the Media panel. */
 const ICON_RAIL_WIDTH = 88
 
+function windowWidth(): number {
+  return typeof window === 'undefined' ? 1920 : window.innerWidth
+}
+
 /** Templates/Properties panel widths as a UI preference: persisted to
  * localStorage (this machine's editor layout), deliberately NEVER written
  * into the project file or Undo history -- resizing a panel is not part of
  * the video being edited. Both panels stay open at all times; there is no
- * collapsed state. */
+ * collapsed state.
+ *
+ * What is kept is each panel's share of the window (workspaceLayout.ts's
+ * PanelSharesState); the pixel widths shown follow the window: a small
+ * window narrows the panels while it is small, and maximized again they are
+ * as wide as before. (Pixel widths were kept before, and a small window's
+ * squeezed widths stuck after maximizing.) Settings saved that way (v2) are
+ * not read: they mostly held such squeezed widths. */
 export function useWorkspaceLayout(): {
   widths: PanelWidthsState
   setLeftWidth: (px: number) => void
@@ -32,65 +44,58 @@ export function useWorkspaceLayout(): {
   resetLeftWidth: () => void
   resetRightWidth: () => void
 } {
-  const [widths, setWidths] = useState<PanelWidthsState>(() => {
-    const windowDefault = typeof window === 'undefined' ? DEFAULT_PANEL_WIDTHS : defaultPanelWidthsForWindow(window.innerWidth)
-    if (typeof localStorage === 'undefined') return windowDefault
+  const [shares, setShares] = useState<PanelSharesState>(() => {
     try {
-      const raw = localStorage.getItem(getPanelWidthsStorageKey())
-      // No stored preference yet (a genuinely fresh install/profile) gets the
-      // window-size-aware default; a stored value (even a corrupt one) goes
-      // through parseStoredPanelWidths as before, which falls back to the
-      // plain, window-independent LEFT_PANEL_DEFAULT/RIGHT_PANEL_DEFAULT per
-      // field -- there's no "current window" to scale against for a value
-      // that was explicitly saved (and might be corrupt) rather than absent.
-      return raw === null ? windowDefault : parseStoredPanelWidths(raw)
+      return parseStoredPanelShares(typeof localStorage === 'undefined' ? null : localStorage.getItem(getPanelSharesStorageKey()))
     } catch {
-      return windowDefault
+      return DEFAULT_PANEL_SHARES
     }
   })
+  const [width, setWidth] = useState(windowWidth)
 
   useEffect(() => {
-    if (typeof localStorage === 'undefined') return
     try {
-      localStorage.setItem(getPanelWidthsStorageKey(), serializePanelWidths(widths))
+      localStorage.setItem(getPanelSharesStorageKey(), serializePanelShares(shares))
     } catch {
-      // Storage unavailable/full -- the in-memory width still works for this session.
+      // Storage unavailable/full -- the in-memory shares still work for this session.
     }
-  }, [widths])
+  }, [shares])
 
-  // Re-fit on window resize so a side panel never squeezes the Player below
-  // its minimum (which would otherwise show a Preview scrollbar).
+  // The shown widths follow the window; the shares stay as chosen.
   useEffect(() => {
-    const handleResize = (): void => {
-      setWidths((prev) => fitPanelWidthsToWindow(prev, window.innerWidth, ICON_RAIL_WIDTH))
-    }
+    const handleResize = (): void => setWidth(windowWidth())
     handleResize()
     window.addEventListener('resize', handleResize)
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  const setLeftWidth = useCallback((px: number) => {
-    setWidths((prev) => {
-      const available = window.innerWidth - ICON_RAIL_WIDTH - PLAYER_MIN
-      const maxWithoutOverflow = Math.max(LEFT_PANEL_MIN, available - prev.rightWidth)
-      return { ...prev, leftWidth: Math.min(clampLeftWidth(px), maxWithoutOverflow) }
-    })
-  }, [])
-  const setRightWidth = useCallback((px: number) => {
-    setWidths((prev) => {
+  const widths = useMemo(() => panelWidthsFor(shares, width, ICON_RAIL_WIDTH), [shares, width])
+
+  // A drag sets the share; never so wide that the Player would go under its minimum.
+  const setLeftWidth = useCallback(
+    (px: number) => {
+      const w = windowWidth()
+      const available = w - ICON_RAIL_WIDTH - PLAYER_MIN
+      const shown = Math.min(clampLeftWidth(px), Math.max(LEFT_PANEL_MIN, available - widths.rightWidth))
+      setShares((prev) => ({ ...prev, leftShare: shareOfWindow(shown, w, prev.leftShare) }))
+    },
+    [widths.rightWidth]
+  )
+  const setRightWidth = useCallback(
+    (px: number) => {
       // The right edge stays pinned to the window. Dragging its LEFT divider
       // left grows only into the Player area and can never push the panel
       // itself or the workspace beyond the right side of the viewport.
-      const available = window.innerWidth - ICON_RAIL_WIDTH - PLAYER_MIN
-      const maxWithoutOverflow = Math.max(RIGHT_PANEL_MIN, available - prev.leftWidth)
-      return { ...prev, rightWidth: Math.min(clampRightWidth(px), maxWithoutOverflow) }
-    })
-  }, [])
-  // Resets to what's proportional for the window's CURRENT size, not a
-  // fixed pixel value -- so resetting on a large monitor actually gives a
-  // large panel back, not the same fixed default a laptop would get too.
-  const resetLeftWidth = useCallback(() => setWidths((prev) => ({ ...prev, leftWidth: defaultPanelWidthsForWindow(window.innerWidth).leftWidth })), [])
-  const resetRightWidth = useCallback(() => setWidths((prev) => ({ ...prev, rightWidth: defaultPanelWidthsForWindow(window.innerWidth).rightWidth })), [])
+      const w = windowWidth()
+      const available = w - ICON_RAIL_WIDTH - PLAYER_MIN
+      const shown = Math.min(clampRightWidth(px), Math.max(RIGHT_PANEL_MIN, available - widths.leftWidth))
+      setShares((prev) => ({ ...prev, rightShare: shareOfWindow(shown, w, prev.rightShare) }))
+    },
+    [widths.leftWidth]
+  )
+  // Double-click: back to the share every new install starts with.
+  const resetLeftWidth = useCallback(() => setShares((prev) => ({ ...prev, leftShare: DEFAULT_PANEL_SHARES.leftShare })), [])
+  const resetRightWidth = useCallback(() => setShares((prev) => ({ ...prev, rightShare: DEFAULT_PANEL_SHARES.rightShare })), [])
 
   return { widths, setLeftWidth, setRightWidth, resetLeftWidth, resetRightWidth }
 }

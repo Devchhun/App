@@ -45,6 +45,10 @@ export interface MangaRequest {
   storySoFar?: string
   continues?: boolean
   more?: boolean
+  /** A new episode video of a series whose earlier chapters were made
+   * before (storySoFar is their story, from the series memory): it opens
+   * with a short reminder of what happened, then carries on. */
+  previously?: boolean
 }
 
 export type MangaEpisodesResult = { ok: true; title: string; episodes: Array<{ number: number; title: string; url: string }> } | { ok: false; error: string }

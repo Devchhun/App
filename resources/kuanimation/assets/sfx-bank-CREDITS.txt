@@ -1,0 +1,41 @@
+Recorded sound effects in sfx-bank.js
+
+All are CC0 1.0 (public domain dedication; no attribution required), taken
+from the audio library of the stickman-video-director skill
+(https://github.com/kaomei/stickman-video-director, assets/b-audio-library),
+which records each file's source and licence evidence. Changes here: trimmed,
+faded, mono, loudness-levelled, re-encoded as 32 kHz MP3.
+
+boing      ez-boings/bung_01.mp3  --  EZduzziteh, https://opengameart.org/content/boings  (CC0-1.0)
+squeak     bart-squeak-toys/squeak toy/squeak toy - squeak2.wav  --  bart, https://opengameart.org/content/squeak-toy-sounds  (CC0-1.0)
+horn       antum-bicycle-horn/bicycle-horn-1.wav  --  AntumDeluge, https://opengameart.org/content/bicycle-horn  (CC0-1.0)
+laugh      supergeek-laughter/ogalaughter_2.ogg  --  Supergeek, https://opengameart.org/content/do-you-remember-laughter  (CC0-1.0)
+evillaugh  venn-evil-laugh/eviljest.flac  --  Venn Stone, https://opengameart.org/content/evil-laughter-0  (CC0-1.0)
+applause   expl0it3r-applause/applause-clapping-church-crowd-immersive.wav  --  eXpl0it3r, https://opengameart.org/content/applause-in-a-large-hall-or-church  (CC0-1.0)
+crowd      starninjas-crowd/crowd_shouting_0.ogg  --  StarNinjas, https://opengameart.org/content/crowd-shoutingspeaking-ambience  (CC0-1.0)
+door       kenney-rpg/doorClose_1.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+creak      kenney-rpg/creak1.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+step       kenney-impact/footstep_wood_003.ogg  --  Kenney, https://kenney.nl/assets/impact-sounds  (CC0-1.0)
+page       kenney-rpg/bookFlip2.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+coins      kenney-rpg/handleCoins.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+slash      kenney-rpg/knifeSlice.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+unsheathe  kenney-rpg/drawKnife2.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+punch      kenney-impact/impactPunch_heavy_000.ogg  --  Kenney, https://kenney.nl/assets/impact-sounds  (CC0-1.0)
+clang      kenney-rpg/metalPot1.ogg  --  Kenney, https://kenney.nl/assets/rpg-audio  (CC0-1.0)
+glass      rubberduck-general-100-2/sfx100v2_glass_02.ogg  --  rubberduck, https://opengameart.org/content/100-cc0-sfx-2  (CC0-1.0)
+dog        pauliuw-dog/Dog/Dog Bark.wav  --  pauliuw, https://opengameart.org/content/dog-sounds  (CC0-1.0)
+cat        kerzoven-cat/cat_mewfood.wav  --  Kerzoven, https://opengameart.org/content/cat-purr-meow  (CC0-1.0)
+splash     rubberduck-water-40/splash_04.ogg  --  rubberduck, https://opengameart.org/content/40-cc0-water-splash-slime-sfx  (CC0-1.0)
+thunder    rubberduck-general-100-2/sfx100v2_thunder_01.ogg  --  rubberduck, https://opengameart.org/content/100-cc0-sfx-2  (CC0-1.0)
+fire       antum-fire/fire-1.wav  --  AntumDeluge, https://opengameart.org/content/fire-crackling  (CC0-1.0)
+phone      owlish-home-202/Phone/Phone1.wav  --  OwlishMedia, https://opengameart.org/content/202-more-sound-effects  (CC0-1.0)
+camera     owlish-home-202/Camera/Camera_01.wav  --  OwlishMedia, https://opengameart.org/content/202-more-sound-effects  (CC0-1.0)
+engine     looneybits-engine-start/generic_car_startengine_1.wav  --  looneybits, https://opengameart.org/content/car-engine-start-01  (CC0-1.0)
+gulp       owlish-home-202/Drink/Drink_01.wav  --  OwlishMedia, https://opengameart.org/content/202-more-sound-effects  (CC0-1.0)
+bubble     rubberduck-water-40/bubble_01.ogg  --  rubberduck, https://opengameart.org/content/40-cc0-water-splash-slime-sfx  (CC0-1.0)
+squish     rubberduck-water-40/slime_04.ogg  --  rubberduck, https://opengameart.org/content/40-cc0-water-splash-slime-sfx  (CC0-1.0)
+bird       isaiah-birds/birds-isaiah658_0.ogg  --  isaiah658, https://opengameart.org/content/ambient-bird-sounds  (CC0-1.0)
+horse      horse-trotting/Trot.ogg  --  EZduzziteh, https://opengameart.org/content/horse-trotting  (CC0-1.0)
+swish      rubberduck-general-100-2/sfx100v2_air_02.ogg  --  rubberduck, https://opengameart.org/content/100-cc0-sfx-2  (CC0-1.0)
+click      rubberduck-general-100-2/sfx100v2_switch_01.ogg  --  rubberduck, https://opengameart.org/content/100-cc0-sfx-2  (CC0-1.0)
+rain       rubberduck-water-40/loop_rain.ogg  --  rubberduck, https://opengameart.org/content/40-cc0-water-splash-slime-sfx  (CC0-1.0)

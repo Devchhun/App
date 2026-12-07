@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  resolveOutputDimensions,
-  computeExportDurationSeconds,
-  activeExportClips,
-  buildExportFilterGraph,
-  planExportWindows,
-  sliceClipsToWindow,
-  DEFAULT_EXPORT_OPTIONS,
-  type ResolvedExportClip
-} from './export'
+import { activeExportClips, BOOST_LIMITER, buildExportFilterGraph, computeExportDurationSeconds, DEFAULT_EXPORT_OPTIONS, EXPORT_MAX_INPUTS_PER_RUN, EXPORT_MAX_WINDOW_SECONDS, EXPORT_RUN_DECODE_BYTES, planExportWindows, resolveOutputDimensions, sliceClipsToWindow, type ResolvedExportClip, videoDecodeBytes } from './export'
 import type { ProjectSequence, TimelineClip } from './project'
 import type { TimelineTrack } from './timelineTracks'
 
@@ -210,6 +201,19 @@ describe('buildExportFilterGraph', () => {
     expect(stretchFrames(graph)).toEqual([75]) // 2.5 s at 30 fps
   })
 
+  it('holds a clip louder than 100% under full scale (300% dub lines crackled), and leaves the rest alone', () => {
+    const loud = clip({ id: 'loud', trackId: 'V1', startTime: 0, duration: 2, sourceIn: 0, sourceOut: 2, volume: 3 })
+    const quiet = clip({ id: 'quiet', trackId: 'V1', startTime: 2, duration: 2, sourceIn: 0, sourceOut: 2, volume: 0.5 })
+    const graphOf = (c: TimelineClip): string => {
+      const rc: ResolvedExportClip = { clip: c, sourcePath: '/a.wav', trackOrder: 0 }
+      const result = buildExportFilterGraph([], [rc], 4, dims, 30, { ...DEFAULT_EXPORT_OPTIONS, includeAudio: true }, 'out.mp4')
+      return result.args[result.args.indexOf('-filter_complex') + 1]
+    }
+    expect(graphOf(loud)).toContain(`volume=3,${BOOST_LIMITER}`)
+    expect(graphOf(quiet)).toContain('volume=0.5')
+    expect(graphOf(quiet)).not.toContain('alimiter')
+  })
+
   it('reports isEmpty when there are no clips at all', () => {
     const result = buildExportFilterGraph([], [], 0, dims, 30, DEFAULT_EXPORT_OPTIONS, 'out.mp4')
     expect(result.isEmpty).toBe(true)
@@ -358,6 +362,26 @@ describe('buildExportFilterGraph', () => {
     const i = args.indexOf('/p.png')
     expect(args[i - 2]).not.toBe('3')
     expect(args.slice(0, i)).not.toContain('-ss')
+  })
+})
+
+describe('planExportWindows, by decoding memory', () => {
+  it('cuts a Timeline of many short 4K clips into windows that fit the memory, and leaves light ones alone', () => {
+    const k4 = videoDecodeBytes(3840, 2160)
+    const clips = Array.from({ length: 40 }, (_, i) => ({ startTime: i, duration: 1, isAudio: false, decodeBytes: k4 }))
+    const windows = planExportWindows(clips, 40, 30, EXPORT_MAX_INPUTS_PER_RUN, EXPORT_MAX_WINDOW_SECONDS, EXPORT_RUN_DECODE_BYTES)
+    expect(windows.length).toBeGreaterThan(1)
+    for (const w of windows) {
+      const held = clips.filter((c) => c.startTime < w.end && c.startTime + c.duration > w.start).reduce((s, c) => s + c.decodeBytes, 0)
+      expect(held).toBeLessThanOrEqual(EXPORT_RUN_DECODE_BYTES)
+    }
+    const hd = clips.map((c) => ({ ...c, decodeBytes: videoDecodeBytes(1280, 720) }))
+    expect(planExportWindows(hd, 40, 30, EXPORT_MAX_INPUTS_PER_RUN, EXPORT_MAX_WINDOW_SECONDS, EXPORT_RUN_DECODE_BYTES)).toHaveLength(1)
+  })
+
+  it('counts a 4K input at about 300 MB and anything up to 1080p at about 75 MB', () => {
+    expect(videoDecodeBytes(3840, 2160) / 1024 ** 2).toBeCloseTo(285, -1)
+    expect(videoDecodeBytes(640, 360)).toBe(videoDecodeBytes(1920, 1080))
   })
 })
 

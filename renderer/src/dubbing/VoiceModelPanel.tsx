@@ -12,7 +12,8 @@ import { parseStoredVoxCpmSettings, serializeVoxCpmSettings, getVoxCpmSettingsSt
 import { storyVoicesKey, type StoryVoices } from './storyVoices'
 import { useKiriVoices, kiriVoiceToModel } from './useKiriVoices'
 import { KiriCloneDialog } from './KiriCloneDialog'
-import { INNER_VOICE_ECHOES, type InnerVoiceEcho } from '@shared/innerVoice'
+import { INNER_VOICE_ECHOES } from '@shared/innerVoice'
+import { useVoiceSpace, VoiceSpaceSettings } from './VoiceSpaceSettings'
 import { EDGE_VOICE_CARDS, ENGINE_LABEL } from './engineVoices'
 import { useConfirm } from '../ui/ConfirmDialog'
 
@@ -80,18 +81,7 @@ export function VoiceModelPanel(): JSX.Element {
   const [kiriActing, setKiriActingState] = useState<boolean>(
     () => parseStoredVoxCpmSettings(typeof localStorage === 'undefined' ? null : localStorage.getItem(getVoxCpmSettingsStorageKey())).kiriActing
   )
-  const [echoStyle, setEchoStyleState] = useState<InnerVoiceEcho>(
-    () => parseStoredVoxCpmSettings(typeof localStorage === 'undefined' ? null : localStorage.getItem(getVoxCpmSettingsStorageKey())).echoStyle
-  )
-  const setEchoStyle = (next: InnerVoiceEcho): void => {
-    setEchoStyleState(next)
-    try {
-      const current = parseStoredVoxCpmSettings(localStorage.getItem(getVoxCpmSettingsStorageKey()))
-      localStorage.setItem(getVoxCpmSettingsStorageKey(), serializeVoxCpmSettings({ ...current, echoStyle: next }))
-    } catch {
-      // Storage unavailable -- the choice still applies for this session.
-    }
-  }
+  const { echoStyle, echoLevel } = useVoiceSpace().space
   const setKiriActing = (next: boolean): void => {
     setKiriActingState(next)
     try {
@@ -133,7 +123,7 @@ export function VoiceModelPanel(): JSX.Element {
     steadyPace && 'Steady speed',
     joinLines && 'Joined takes',
     engine === 'kiritts' && kiriActing && 'Emotions',
-    `Echo: ${INNER_VOICE_ECHOES.find((style) => style.id === echoStyle)?.label ?? echoStyle}`
+    `Echo: ${INNER_VOICE_ECHOES.find((style) => style.id === echoStyle)?.label ?? echoStyle} ${echoLevel}%`
   ]
     .filter(Boolean)
     .join(' · ')
@@ -634,16 +624,7 @@ export function VoiceModelPanel(): JSX.Element {
         )}
         {/* How a thought (a line marked Echo / inner voice) sounds. Used
             by the next Generate, for the lines it makes. */}
-        <label className="ai-dubber-echo-style" title={INNER_VOICE_ECHOES.find((style) => style.id === echoStyle)?.hint}>
-          <span>Inner-voice echo</span>
-          <select value={echoStyle} onChange={(e) => setEchoStyle(e.target.value as InnerVoiceEcho)}>
-            {INNER_VOICE_ECHOES.map((style) => (
-              <option key={style.id} value={style.id} title={style.hint}>
-                {style.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <VoiceSpaceSettings />
         </div>
         )}
         {engine === 'edge-tts' && hasRecordedVoiceLines && (

@@ -7,14 +7,14 @@ import { join, relative, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { GoogleGenAI, ThinkingLevel } from '@google/genai'
 import type { AnimationProgress, AnimationRequest, AnimationResult, AnimationStyle } from '@shared/aiAnimation'
-import { ANIMATION_VOICES } from '@shared/aiAnimation'
+import { ANIMATION_VOICES, isStickStyle } from '@shared/aiAnimation'
 import { getGeminiApiKey } from '../ai/geminiApiKeyStore'
 import { explainGeminiError, isRetryableError, sleepUnlessCanceled } from '../ai/geminiErrors'
 import { isModelUnavailableError } from '../ai/storyRecapService'
 import { ffmpegPath } from '../media/ffmpeg'
 import { runEdgeTtsLine, EdgeTtsCanceledError } from '../media/edgeTts'
 import { CanceledError } from '../media/jobRunner'
-import { RUNTIME_SCRIPTS, buildFilmHtml, buildVoiceJs, captionsFromCues, captionsToSrt, extractCode, failingFile, failingLines, groupChapters, sceneSeconds, scriptCoverage, xianxiaVocabulary, kitVocabulary, loudnessEnvelope, patchRuntime, sceneSlugs, stageMoods, vocabularyText, type VoiceScene } from './kuanimationKit'
+import { RUNTIME_SCRIPTS, SOUND_FILES, buildFilmHtml, buildVoiceJs, captionsFromCues, captionsToSrt, extractCode, failingFile, failingLines, groupChapters, sceneSeconds, scriptCoverage, xianxiaVocabulary, kitVocabulary, loudnessEnvelope, patchRuntime, sceneSlugs, stageMoods, vocabularyText, type VoiceScene } from './kuanimationKit'
 import { runInBackground } from '../media/processPriority'
 
 /** AI Animation: a topic -> a narrated Kuanimation film (MP4).
@@ -176,7 +176,7 @@ ${source}
 
 VOICE-OVER LANGUAGE: ${language}
 LOOK: ${request.style}. Backdrop moods you may use: ${moods.join(', ')}.
-${request.genre === 'xianxia' ? `${XIANXIA_STORY}\n` : ''}
+${isStickStyle(request.style) ? 'The look is STICK FIGURES on a nearly empty page with big handwritten keywords and arrows: plan actions a stick figure can show with its whole body (poses, gestures, simple props) plus a keyword or two per line; character looks are only a body accent colour (#rrggbb), hair or hat, and one prop or detail.\n' : ''}${request.genre === 'xianxia' ? `${XIANXIA_STORY}\n` : ''}
 For each scene:
 - name: a short English slug (intro, journey, duel...).
 - mood: one of the moods above.
@@ -202,18 +202,37 @@ XIANXIA DIRECTION:
 - Sound: whoosh for flight and slashes, thunder for breakthroughs and anger, bell for sects, magic for techniques.`
 }
 
+/** The stickman looks (stickman.js): pp draws a stick figure, the page
+ * stays nearly white, words and arrows carry the explanation -- the
+ * drawing rules of the stickman-video-director skill (MIT). */
+function stickDirection(request: AnimationRequest): string {
+  if (!isStickStyle(request.style)) return ''
+  const board = request.style === 'board'
+  return `
+STICKMAN LOOK (${request.style}; stickman.js is loaded and restyles the kit):
+- People: draw every person with pp(c, x, y, s, {...}) -- in this look pp draws a clean stick figure (round head, single-line body and limbs). Never use chibi* or xxCultivator (cultivators too are pp with robe: true). Options: pose, lean (radians, + forward), mood, arms, walk: stepPhase(x), body (the one accent colour: a scarf${request.style === 'stickcolor' ? ', here a coloured shirt' : ''}), hat ('hair' = a few hair strokes, or any other hat), robe, skirt, prop, dir (-1 faces left), mouth, look.
+- pose (the whole body acts; change it on almost every line): 'stand', 'walk', 'run', 'jump', 'sit', 'kneel', 'lie', 'wave', 'think', 'shrug', 'facepalm', 'scared', 'bow', 'carry', 'fight', 'dance', 'cheer', 'point', 'cry', 'present'.
+- mood (the face): 'happy', 'sad', 'shock', 'neutral', 'angry', 'scared', 'thinking', 'laugh', 'love', 'sleepy', 'star', 'smirk'.
+- Characters tell apart by body colour, hat and props only -- keep each one's look fixed all film.
+- The page stays clean: white space is part of the look. A scene has 1-3 figures and only the few props the line needs, drawn simply with sh/mk (a desk, a door, a phone, a house outline) -- no busy scenery, no forests of detail.
+- Words do half the explaining: big handwritten keywords and numbers with handText(c, text, x, y, size 60-120, reveal, {col}) next to the action (2-6 words, the line's key idea${languageOf(request.voice) === 'km' ? '; Khmer words are fine' : ''}), arrows with arrowT(c, a, b, u) from cause to effect, a circle or underline drawn with mk around what matters, simple icons (lightbulb, heart, ?, !, $) drawn with sh/mk.
+- Something changes at least every 2.5 seconds: a new pose, a word writing on, an arrow growing, a prop popping in, a camera push.
+- ${board ? 'WHITEBOARD: everything draws ON as if by a marker: words with handText reveal 0->1, lines and outlines with mk(c, pts.slice(0, Math.max(2, Math.ceil(pts.length * u))), ...) as u goes 0->1 over about 0.6 s. Colours: ink black, plus T.red, T.blue, T.green for highlights.' : 'Draw-on reveals still help: words with handText reveal 0->1, outlines growing with mk(c, pts.slice(0, Math.max(2, Math.ceil(pts.length * u)))).'}
+- Sound: comic and real sounds fit this look -- boing, squeak, swish, pop, click, page, laugh, applause, gulp, camera.`
+}
+
 /** What makes a Kuanimation film lively -- the gaps a first real film had:
  * players an eighth of the frame tall (the kit's own examples use s≈.85),
  * empty stages, a still camera, no reactions, no sound. */
 function directionText(request: AnimationRequest, { opening }: { opening: boolean }): string {
   const khmer = languageOf(request.voice) === 'km'
+  const stick = isStickStyle(request.style)
   return `DIRECTION (follow all of it; this is what makes the film lively):
 - SIZE: main characters pp scale s = 1.25-1.5 (a quarter of the frame tall); others at least 1.0; only far-away background people smaller. The kit's examples use about 0.85 -- that is too small here.
-- FILL THE FRAME: every scene has scenery in front and behind so the stage never looks empty; the key action sits in the centre third; nobody is cut off by the frame edge unless walking in or out.
-- CAMERA: every scene gets a camera (tau, S) => {x, y, zoom}. The default framing leaves the lower 40% of the picture as empty ground, so FRAME THE PEOPLE: zoom 1.2-1.45 with y about 560-640 and x on the action, a slow push toward the key action, a closer zoom (up to 1.6) on the emotional lines, follow a walker, ...shake(tau, t, amp, d) on impacts. Check that everyone who matters stays inside the zoomed view (visible width = 1920 / zoom).
+${stick ? '- CLEAN PAGE: no scenery filling the frame; the figures, a few props and the handwritten words sit in the centre two thirds on white paper; nobody is cut off by the frame edge unless walking in or out.\n' : '- FILL THE FRAME: every scene has scenery in front and behind so the stage never looks empty; the key action sits in the centre third; nobody is cut off by the frame edge unless walking in or out.\n'}- CAMERA: every scene gets a camera (tau, S) => {x, y, zoom}. The default framing leaves the lower 40% of the picture as empty ground, so FRAME THE PEOPLE: zoom 1.2-1.45 with y about 560-640 and x on the action, a slow push toward the key action, a closer zoom (up to 1.6) on the emotional lines, follow a walker, ...shake(tau, t, amp, d) on impacts. Check that everyone who matters stays inside the zoomed view (visible width = 1920 / zoom).
 - ACTING: every line has one clear event AND a reaction: the right face mood, an emote or a speech/thought bubble, a gesture (arms). Nobody stands frozen: walk with walk: stepPhase(x), bounce with joy, lean in fear, turn toward who speaks.
 - EFFECTS: weather and magic when the story has them: rain, snow, windLines, particleBurst, confetti, glowLight, sparkle, sunBurst, dust, impact. Draw big effects BEHIND the characters or beside them -- never over a face.
-${opening ? `- OPENING: the first scene sets pre: 3.2 and writes the film title on during its first 2.5 s over the establishing shot (${request.style === 'pencil' ? 'handText' : 'txt with reveal'}${khmer ? ', font FONT.khmer' : ''}), then it fades as the story starts. Draw the title in SCREEN space so the camera zoom cannot crop it: c.save(); resetT(c); ...draw at x 960, y 150-260...; c.restore().\n` : ''}- SOUND: every scene lists its audible events as sfx: [[lineIndex, secondsAfterLineStart, kind], ...], 2-5 per scene, kinds: pop thud whoosh chime sparkle drip splash thunder bird cheer magic step knock bell. The app plays them with mood music.`
+${opening ? `- OPENING: the first scene sets pre: 3.2 and writes the film title on during its first 2.5 s over the establishing shot (${request.style === 'pencil' || stick ? 'handText' : 'txt with reveal'}${khmer ? ', font FONT.khmer' : ''}), then it fades as the story starts. Draw the title in SCREEN space so the camera zoom cannot crop it: c.save(); resetT(c); ...draw at x 960, y 150-260...; c.restore().\n` : ''}- SOUND: every scene lists its audible events as sfx: [[lineIndex, secondsAfterLineStart, kind], ...], 2-5 per scene, kinds: pop thud whoosh chime sparkle drip splash thunder bird cheer magic step knock bell, and recorded ones: boing squeak horn laugh evillaugh applause crowd door creak page coins slash unsheathe punch clang glass dog cat fire phone camera engine gulp bubble squish horse swish click rain. The app plays them with mood music.${stickDirection(request)}`
 }
 
 function sceneTable(plan: FilmPlan, voice: VoiceScene[], indices: number[]): string {
@@ -234,7 +253,7 @@ function castPrompt(request: AnimationRequest, plan: FilmPlan, kit: KitText): st
   return `You are the lead animator of the Kuanimation film "${plan.title}". It will be animated chapter by chapter; first write film-cast.js, the code every chapter shares.
 
 OUTPUT: only JavaScript in one \`\`\`js block, a classic script (no import/export, no Math.random, no DOM, no network) containing exactly:
-1. const CAST = { <id>: {...options}, ... } -- one entry per character below; ids short lowercase latin (dara, master_lin). The options are what ${request.genre === 'xianxia' ? 'xxCultivator (cultivators) or pp (ordinary people)' : 'pp'} takes: body, skin, hat, robe, skirt... with exactly the colours of each look. Chapters draw a person as ${request.genre === 'xianxia' ? 'xxCultivator(c, x, y, s, {...CAST.lin, tau, mood: ...})' : 'pp(c, x, y, s, {...CAST.dara, mood: ...})'}.
+1. const CAST = { <id>: {...options}, ... } -- one entry per character below; ids short lowercase latin (dara, master_lin). The options are what ${request.genre === 'xianxia' && !isStickStyle(request.style) ? 'xxCultivator (cultivators) or pp (ordinary people)' : 'pp'} takes: body, skin, hat, robe, skirt... with exactly the colours of each look. Chapters draw a person as ${request.genre === 'xianxia' && !isStickStyle(request.style) ? 'xxCultivator(c, x, y, s, {...CAST.lin, tau, mood: ...})' : 'pp(c, x, y, s, {...CAST.dara, mood: ...})'}.
 2. Drawing helpers this story needs again and again (a special tree, the family house, a weapon, a creature, a vehicle), each a function named own<Name>(c, x, y, s, ...) drawn only with sh()/mk() and the kit's helpers.
 Nothing else: no SCENES, no scene code, no drawing at load time. Never declare a name the kit already has (everything in the API, and fx*, chibi*, CHIBI_*, parallax, shotTrack) -- a second const of the same name stops the whole film.
 
@@ -243,7 +262,7 @@ ${plan.characters.length ? plan.characters.map((c) => `- ${c.name}: ${c.look}`).
 
 THE STORY (scene by scene):
 ${plan.scenes.map((s) => `- ${s.name} (${s.mood}): ${s.action.slice(0, 300)}`).join('\n')}
-${genreDirection(request, kit)}
+${genreDirection(request, kit)}${stickDirection(request)}
 
 ${kit.vocabulary}
 
@@ -255,7 +274,7 @@ ${kit.style}`
 }
 
 function chapterPrompt(request: AnimationRequest, plan: FilmPlan, voice: VoiceScene[], kit: KitText, chapter: { index: number; count: number; scenes: number[] }, castCode: string, previous: string | null): string {
-  const example = request.style === 'pencil' ? kit.examplePencil : kit.exampleWash
+  const example = request.style === 'pencil' || isStickStyle(request.style) ? kit.examplePencil : kit.exampleWash
   const file = `chapter-${chapter.index + 1}.js`
   return `You animate chapter ${chapter.index + 1} of ${chapter.count} of the Kuanimation film "${plan.title}". Write ${file}.
 
@@ -589,6 +608,7 @@ async function renderVideo(folder: string, width: number, outPath: string, signa
     const scoreInfo = await page.run<{ rate: number; length: number } | null>(`(async () => {
       if (typeof score !== 'function') return null;
       const rate = 32000, ac = new OfflineAudioContext(1, Math.ceil(rate * DT.dur), rate);
+      if (window.SFX_DECODED) await window.SFX_DECODED;
       score(ac, 0, ac.destination);
       window.__scorePcm = (await ac.startRendering()).getChannelData(0);
       return { rate, length: window.__scorePcm.length };
@@ -724,10 +744,10 @@ export async function generateAnimation(input: AnimationRequest, onProgress: Pro
       await writeFile(join(folder, script), script === 'kuanimation.js' ? patchRuntime(source) : source, 'utf8')
     }
     // Music + sound effects and genre props: the app's own files.
-    if (request.music !== false) await copyFile(join(kit, 'assets', 'score.js'), join(folder, 'score.js'))
+    if (request.music !== false) for (const file of SOUND_FILES) await copyFile(join(kit, 'assets', file), join(folder, file))
     if (xianxia) await copyFile(join(kit, 'assets', 'xianxia.js'), join(folder, 'xianxia.js'))
     const kitText = await readKitText(kit)
-    const moods = stageMoods(await readFile(join(kit, 'assets', 'stage.js'), 'utf8'), style)
+    const moods = stageMoods(await readFile(join(kit, 'assets', 'stage.js'), 'utf8') + '\n' + await readFile(join(kit, 'assets', 'stickman.js'), 'utf8'), style)
     const template = await readFile(join(kit, 'assets', 'film-template.html'), 'utf8')
 
     // 1. The plan: scenes, lines, cast.

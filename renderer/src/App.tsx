@@ -121,6 +121,13 @@ function AiDubberRightColumn(): JSX.Element {
 
 function RightSidebar(): JSX.Element {
   const { rightTab, setRightTab, setLeftView, openSettings, requestVideoStory } = useUiState()
+  // AI Manga, once opened, stays mounted (hidden on other tabs): its
+  // panels, link and a video being made survive a look at another tab --
+  // the finished video is placed on the Timeline by the panel itself.
+  const [mangaOpened, setMangaOpened] = useState(rightTab === 'manga')
+  useEffect(() => {
+    if (rightTab === 'manga') setMangaOpened(true)
+  }, [rightTab])
   const recap = useRecapNarration()
   const { selectedSceneId } = useScenes()
   const { selectedTimelineClipIds, sequence } = useSequence()
@@ -193,7 +200,11 @@ function RightSidebar(): JSX.Element {
       {rightTab === 'brand' && <BrandPresetPanel />}
       {rightTab === 'videoStory' && <VideoStoryRecapControls />}
       {rightTab === 'aiAnimation' && <AiAnimationPanel />}
-      {rightTab === 'manga' && <MangaPanel />}
+      {mangaOpened && (
+        <div style={{ display: rightTab === 'manga' ? 'contents' : 'none' }}>
+          <MangaPanel />
+        </div>
+      )}
     </aside>
     {/* Its own strip under the panel, not part of it: one-click route to
         the Recap Script workspace (the same view the rail's AI button
