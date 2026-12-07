@@ -2,9 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { GoogleGenAI } from '@google/genai'
-import type { MangaGroupResult, MangaProgress, MangaRequest, MangaResult, Silence } from '@shared/mangaRecap'
-import { MANGA_MOTIONS, asMangaMotion, groupPaths, isGoodCutout, packVoiceTakes, sentenceBreaks, voiceCutShort, withoutLatinAsides, joinPause, panelSeconds, timeLines, type MangaMotion } from '@shared/mangaRecap'
+import type { MangaGroupResult, MangaHighlight, MangaProgress, MangaRequest, MangaResult, Silence } from '@shared/mangaRecap'
+import { MANGA_MOTIONS, asMangaMotion, groupPaths, pickHighlights, isGoodCutout, packVoiceTakes, sentenceBreaks, voiceCutShort, withoutLatinAsides, joinPause, panelSeconds, timeLines, type MangaMotion } from '@shared/mangaRecap'
 import { removeImageBackground } from '../media/removeBackground'
+import { foreignWords, speakableKhmer } from '@shared/khmerSpeech'
 import { createGemini } from '../ai/geminiClient'
 import { getGeminiApiKey } from '../ai/geminiApiKeyStore'
 import { explainGeminiError, isRetryableError, sleepUnlessCanceled } from '../ai/geminiErrors'
@@ -78,6 +79,18 @@ interface WrittenBatch {
   title: string
   storySoFar: string
   groups: WrittenGroup[]
+  /** First episode: what the story is about; a new episode: the reminder
+   * of the one before. Told right after the channel opening. */
+  afterOpening?: string[]
+  /** The pictures with the most power, for the thumbnail. */
+  highlights?: BatchHighlight[]
+}
+
+interface BatchHighlight {
+  index: number
+  picture?: number
+  power: number
+  why?: string
 }
 
 const BATCH_SCHEMA = {
@@ -86,6 +99,11 @@ const BATCH_SCHEMA = {
     title: { type: 'string' },
     plot: { type: 'string' },
     storySoFar: { type: 'string' },
+    afterOpening: { type: 'array', items: { type: 'string' } },
+    highlights: {
+      type: 'array',
+      items: { type: 'object', properties: { index: { type: 'integer' }, picture: { type: 'integer' }, power: { type: 'integer' }, why: { type: 'string' } }, required: ['index', 'power'] }
+    },
     groups: {
       type: 'array',
       items: {
@@ -105,8 +123,30 @@ const BATCH_SCHEMA = {
   required: ['title', 'plot', 'storySoFar', 'groups']
 }
 
-export function batchPrompt(language: MangaRequest['language'], notes: string, storySoFar: string, firstGroup: number, groupCount: number, totalGroups: number, groupSize: number, chapter: { continues?: boolean; more?: boolean; previously?: boolean } = {}): string {
+/** The channel opening every new video starts with (the user's own words,
+ * 2026-12-08); TITLE is filled in by the writer, " / " parts are sentences.
+ * The last sentence goes on into the reminder of the episode before, or
+ * into what the story is about. */
+const OPENING = {
+  km: { text: 'សួស្ដីបងប្អូនទាំងអស់គ្នា ថ្ងៃនេះខ្ញុំមកសម្រាយសាច់រឿង «TITLE» របស់យើងម្ដងទៀត។ / តែមុននឹងចូលទៅកាន់សាច់រឿង បងប្អូនកុំភ្លេចចុចឡាច និងសាប់ស្ក្រាយមកកាន់ឆានែលរបស់អែតមីនផង។ / តោះ យើងចូលមកកាន់សាច់រឿងរបស់យើងតែម្ដង', previously: ' ដោយរំលឹកទៅកាន់ភាគមុនបន្តិច។', first: '។' },
+  en: { text: 'Hello everyone, today I am back with the recap of «TITLE». / Before we get into the story, do not forget to like and subscribe to the channel. / So let us get straight into the story', previously: ', with a quick look back at the last episode.', first: '.' }
+}
+
+/** How a Khmer recap channel talks (the user asked for these, 2026-12-08):
+ * its linking phrases when the story moves to another moment, place or
+ * character, the easy nicknames it gives characters, and a joke now and
+ * then. */
+const KM_STORYTELLER = [
+  'TELL IT LIKE A KHMER RECAP CHANNEL:',
+  '- When the story JUMPS to another place, another time or another group of characters (from an office to the exam ground, from the crowd back to the hero far away), link it with the phrases these channels use, for example: "សាច់រឿងកាត់មកកាន់ពេលនេះវិញ", "ក្រឡេកមកកាន់ពេលនេះវិញ", "ងាកមកកាន់ពេលនេះវិញ", "ងាកមកកាន់តួប្រុសយើងនៅពេលនេះវិញ" (only when the story was away from him), "ស្របពេលនោះដែរ", "នៅខណៈនោះ", "នៅខណៈនោះក៏ស្រាប់តែ". NEVER inside one scene: a fight or a talk that goes on in the same place is told straight on, with no linking phrase. At most one in about eight passages, vary them, never the same one twice.',
+  '- Call characters the easy, familiar way these channels do, by how they look or what they are, for example: "តួប្រុសយើង", "អាបុិនេះ", "តាចាស់", "បិសាចគោ" -- only for someone the pictures show that way (an old man, a demon with an ox head). When the character HAS a name (in these pages, the notes or the story so far), the nickname comes with the name, nickname first: "តាចាស់ លូ យ៉ានមីន", "អាបុិនេះ លី ហុង" -- always the first time he comes into a passage; never the nickname alone for someone whose name is known.',
+  '- Now and then (about once every few passages) add a short funny remark in everyday Khmer about what is really happening -- a playful comment on a face, a silly moment, someone getting what he deserves. The joke never makes up an event and never changes the story; in a sad or serious moment, no joke.',
+]
+
+export function batchPrompt(language: MangaRequest['language'], notes: string, storySoFar: string, firstGroup: number, groupCount: number, totalGroups: number, groupSize: number, chapter: { continues?: boolean; more?: boolean; previously?: boolean; seriesTitle?: string } = {}): string {
   const km = language === 'km'
+  const opening = OPENING[km ? 'km' : 'en']
+  const opens = firstGroup === 0 && !chapter.continues
   const last = firstGroup + groupCount >= totalGroups
   const side = groupSize > 1
   return [
@@ -115,6 +155,7 @@ export function batchPrompt(language: MangaRequest['language'], notes: string, s
       ? `The pictures are its panels in reading order, shown on screen ${groupSize} at a time, side by side: "Group g, picture k". You write ONE passage per group, told while that group is on screen. Groups ${firstGroup} to ${firstGroup + groupCount - 1} are here, of ${totalGroups} in the chapter.`
       : `The pictures are its panels in reading order, shown one at a time: "Group g" is panel g. You write one passage per panel. Panels ${firstGroup} to ${firstGroup + groupCount - 1} are here, of ${totalGroups}.`,
     km ? 'Write in natural spoken Khmer, the way Khmer recap channels tell a story: lively, simple everyday words, sentences that pull the listener along.' : 'Write in natural spoken English, lively and simple.',
+    ...(km ? KM_STORYTELLER : []),
     '',
     'These are still pictures from printed comic pages, NOT a video: nothing in them moves or makes a sound, and there is nothing between one picture and the next. The story is in two places only: the WORDS written in the pictures (speech bubbles, thought bubbles, captions, signs, screens, system windows) and what is CLEARLY drawn. The words carry most of it -- read every one of them carefully before anything else.',
     '',
@@ -143,16 +184,26 @@ export function batchPrompt(language: MangaRequest['language'], notes: string, s
     '- Every passage has at least one sentence a viewer can check against its picture.',
     '- Speech bubbles: tell what is said and why it matters, in your own words; quote only a short striking line. Never read sound effects.',
     '- Use the same name for the same character every time -- and the names the story so far below already uses.',
-    km ? '- Write every name in Khmer script as it sounds (Ye Tian -> យេ ធាន), never in Latin letters: the Khmer voice reads Latin letters badly. Write numbers as words.' : '- Write numbers as words.',
-    '- No greetings, no "subscribe", no headings, no emoji, no brackets.',
+    '- THE MAIN CHARACTER is the one the story so far names as the main character (else the one the story follows). Only he is "the hero" ("តួប្រុសយើង"); never call anyone else the hero -- a friend, a classmate or a rival in trouble is not the hero. Before naming someone, check by his looks (hair, face, clothes) who he is.',
+    '- NEVER a name that is not written in these pages, the notes or the story so far -- never a name borrowed from another story you know. When you are not sure of a name, say "the hero" or describe him.',
+    km
+      ? '- KHMER THE VOICE CAN READ: a Khmer voice reads every line aloud and cannot read Latin letters, digits or signs. So every word is Khmer script: names as they sound (Ye Tian -> យេ ធាន); English, game and system words translated into the Khmer words recap channels use (System -> ប្រព័ន្ធ, Level -> កម្រិត, Skill -> ជំនាញ, HP -> ឈាម, EXP -> បទពិសោធន៍, Boss -> មេធំ, Damage -> ការខូចខាត, Quest -> បេសកកម្ម); numbers as Khmer words (99 -> កៅសិបប្រាំបួន, 50% -> ហាសិបភាគរយ); no abbreviations, no signs (+, x, %, /, quotes, brackets). A rank or grade written with letters (S, SSS, A) is said as Khmer letters as it sounds (ថ្នាក់ អេស). Spell every Khmer word correctly.'
+      : '- Write numbers as words.',
+    opens ? '- No greetings, no "subscribe", no headings, no emoji, no brackets -- except the channel opening below, word for word.' : '- No greetings, no "subscribe", no headings, no emoji, no brackets.',
     '',
     side
       ? 'Each passage: 1 to 4 sentences, as long as its pictures have story to tell and no longer, covering what happens across the pictures of its group in order. A group with little going on gets one short sentence -- never padding.'
       : 'Each passage: 1 to 3 sentences (a picture stays up while it is told). Tell what the characters there say to each other -- who says what, to whom, and how, when the bubbles show it -- and what they do. A quiet or caption-only picture gets one short sentence -- never padding.',
-    firstGroup === 0 && !chapter.continues && chapter.previously
-      ? 'This is a NEW EPISODE of a series whose earlier episodes the viewer may have missed (see the story so far below). The first passage opens with a short reminder of what happened before -- two or three sentences taken only from the story so far, adding nothing to it -- and then the story of these pictures begins. Keep every name exactly as in the story so far.'
+    opens
+      ? `THE CHANNEL OPENING. The first passage begins with these sentences, word for word, one line each, with TITLE replaced by the story title in ${km ? 'Khmer (the real title translated into natural Khmer words, never Latin letters)' : 'English'} -- the real title when it is known, else a short catchy title of your own: "${opening.text.split(' / ').join('" | "')}${chapter.previously ? opening.previously : opening.first}". The first passage may be longer than the others for this.`
       : '',
-    firstGroup === 0 && !chapter.continues && !chapter.previously ? 'The first passage opens the video: start with a gripping sentence that pulls the viewer into the story world -- made from what the first pages actually say.' : '',
+    opens && chapter.seriesTitle?.trim() ? `The real title of the story (as the site names it): ${chapter.seriesTitle.trim()}` : '',
+    opens && chapter.previously
+      ? 'This is a NEW EPISODE of a series whose earlier episodes the viewer may have missed (see the story so far below). Right after the channel opening comes a short reminder of what happened before -- two or three sentences taken only from the story so far, adding nothing to it -- and then the story of these pictures begins. Keep every name exactly as in the story so far. Write that reminder in "afterOpening" (NOT in the lines of any group): it is put right after the opening for you. It is REQUIRED.'
+      : '',
+    opens && !chapter.previously
+      ? 'This is the FIRST episode: the first passage opens the video. Right after the channel opening, tell the viewer what this story is about before it starts -- its world, who the main character is, what his or her life is like and the situation at the start -- in two to four sentences, only from what these pages and the notes say. Then the story of these pictures begins. Write those sentences in "afterOpening" (NOT in the lines of any group): they are put right after the opening for you. It is REQUIRED.'
+      : '',
     firstGroup === 0 && chapter.continues ? 'This chapter follows straight on in the same video from the chapter before (see the story so far): no new opening and no recap of it, just carry the story on. Its first picture is often the cover of the comic again (the title art and logo): if so, mark that picture textOnly and tell nothing over it -- the viewer saw it at the start of the video.' : '',
     last && !chapter.more ? 'The last passage ends the episode: close on the tension the last pages leave, with a question about what is coming (never a made-up answer), so the viewer wants the next episode.' : '',
     last && chapter.more ? 'The next chapter follows straight on in the same video: end this one mid-story, leading into what comes next -- no goodbye, no "next episode".' : '',
@@ -160,8 +211,9 @@ export function batchPrompt(language: MangaRequest['language'], notes: string, s
     'lines: the passage, one sentence per item. focus: for each picture of the group, where its main action is (x, y from 0 at the left / top to 1).',
     'motion: for each picture of the group, how its main character will gently move in the video while the picture behind stays still: "breathe" (a character in view, calm, talking or thinking), "float" (flying, falling, floating, casting magic, a dream), "shake" (fighting, being hit, angry, shouting, shocked, an explosion), "none" (no character to cut out: a landscape, a building, an object, a text card, a crowd too small).',
     'textOnly: for each picture of the group, true when it is ONLY words -- a caption, a title, a speech bubble or a sound word on a plain or empty background, with no person, creature, place or thing drawn. Such a picture is LEFT OUT of the video (the viewer wants pictures): it gets no lines of its own (a group whose pictures are all words only has lines []), and what its words say is told in the passage of the picture before or after it. Cards from the publisher are textOnly too but are NEVER told, not even in a neighbouring passage: a Q&A or quiz card, "likes / follow / repost / share", "subscribe", an app or coin advert, a credits or "to be continued" card -- the story simply goes on (or ends) without them.',
-    'title: a short title for the story. storySoFar: the WHOLE story so far -- what the story so far below says plus what happens in these groups -- in English, at most about fifteen sentences (shorten older events, keep the latest clear), naming the main characters with the names exactly as you wrote them in the narration and who each one is. The narrator of the next part, or of the next episode, has only this to go on.',
+    'title: a short title for the story. storySoFar: it STARTS with the line "MAIN CHARACTER: <his name exactly as written in the narration> -- <how he looks: hair, face, clothes>" (keep the one in the story so far below when there is one). Then the WHOLE story so far -- what the story so far below says plus what happens in these groups -- in English, at most about fifteen sentences (shorten older events, keep the latest clear), naming the main characters with the names exactly as you wrote them in the narration and who each one is. The narrator of the next part, or of the next episode, has only this to go on.',
     `index: the group's number as labelled. Answer for all ${groupCount} groups.`,
+    `highlights: the pictures here (up to three) with the most POWER for the video thumbnail, the ones that make fans click: a huge attack or explosion, a power awakening, a transformation, a monster or a boss, a furious or terrifying face, a dramatic clash. Never a picture that is only words, never a quiet talk. For each: index (its group), picture (its number in the group${side ? '' : ', always 1'}), power from 1 to 10 (10: the most epic moment of the chapter), why (a few English words).`,
     '',
     notes.trim() ? `Notes from the video's maker (names, title, what came before): ${notes.trim()}` : '',
     storySoFar.trim() ? `The story so far (before these groups): ${storySoFar.trim()}` : ''
@@ -195,7 +247,9 @@ async function writeBatch(ai: GoogleGenAI, prompt: string, groups: Array<{ index
       })
       const parsed = JSON.parse(response.text || '{}') as Partial<WrittenBatch>
       if (!Array.isArray(parsed.groups) || parsed.groups.length === 0) throw new Error('Gemini wrote nothing for these panels.')
-      return { title: String(parsed.title ?? ''), storySoFar: String(parsed.storySoFar ?? ''), groups: parsed.groups }
+      const afterOpening = Array.isArray(parsed.afterOpening) ? parsed.afterOpening.map((l) => String(l).trim()).filter(Boolean) : []
+      const highlights = Array.isArray(parsed.highlights) ? parsed.highlights.filter((h) => h && Number.isFinite(Number(h.index)) && Number.isFinite(Number(h.power))) : []
+      return { title: String(parsed.title ?? ''), storySoFar: String(parsed.storySoFar ?? ''), groups: parsed.groups, afterOpening, highlights }
     } catch (error) {
       if (signal.aborted) throw new CanceledError()
       const timedOut = call.signal.aborted
@@ -209,6 +263,97 @@ async function writeBatch(ai: GoogleGenAI, prompt: string, groups: Array<{ index
     }
   }
   throw new Error(explainGeminiError(lastError))
+}
+
+/** The Khmer linking phrases that say "meanwhile / back to now", longest
+ * first (one starts another). Ones that name someone stay: they carry the
+ * subject of the sentence. */
+const KM_LINK_PHRASES = ['សាច់រឿងកាត់មកកាន់ពេលនេះវិញ', 'ក្រឡេកមកកាន់ពេលនេះវិញ', 'ងាកមកកាន់ពេលនេះវិញ', 'នៅខណៈនោះក៏ស្រាប់តែ', 'ស្របពេលនោះដែរ', 'នៅខណៈនោះ']
+/** Passages at least between two linking phrases. */
+const LINK_PHRASE_GAP = 6
+
+/** A linking phrase opening a sentence closer than LINK_PHRASE_GAP passages
+ * after the last one is taken off (the sentence reads on without it). */
+export function spaceLinkPhrases(written: WrittenGroup[]): void {
+  let last = -Infinity
+  written.forEach((group, g) => {
+    group.lines = group.lines.map((line) => {
+      const phrase = KM_LINK_PHRASES.find((p) => line.startsWith(p))
+      if (!phrase) return line
+      if (g - last >= LINK_PHRASE_GAP) {
+        last = g
+        return line
+      }
+      const rest = line.slice(phrase.length).replace(/^[\s,]+/, '')
+      return rest || line
+    })
+  })
+}
+
+/** Gemini's thumbnail picks as pictures: a group and picture number turned
+ * into its file and where its action is; a picture of only words, or a
+ * number that is not there, is passed over. */
+export function highlightsOf(picks: BatchHighlight[], groupsOfPaths: string[][], written: WrittenGroup[]): MangaHighlight[] {
+  const out: MangaHighlight[] = []
+  for (const pick of picks) {
+    const index = Math.round(Number(pick.index))
+    const paths = groupsOfPaths[index]
+    if (!paths?.length) continue
+    const k = Math.min(paths.length - 1, Math.max(0, Math.round(Number(pick.picture ?? 1)) - 1))
+    const group = written.find((g) => g.index === index)
+    if (group?.textOnly?.[k]) continue
+    const focus = group?.focus[k] ?? { x: 0.5, y: 0.5 }
+    out.push({ path: paths[k], power: Math.min(10, Math.max(1, Math.round(Number(pick.power)))), why: String(pick.why ?? '').trim().slice(0, 160), focusX: focus.x, focusY: focus.y })
+  }
+  return out
+}
+
+/** Puts `extra` right after the channel opening: after the line that ends
+ * it ("តោះ ..." / "So let us ..."), in whichever group holds it -- else at
+ * the start of the first group that has lines. */
+export function insertAfterOpening(written: WrittenGroup[], extra: string[], language: MangaRequest['language']): void {
+  const end = language === 'km' ? 'តោះ' : 'let us get straight'
+  for (const g of written) {
+    const at = g.lines.findIndex((line) => line.toLowerCase().includes(end.toLowerCase()))
+    if (at >= 0) {
+      g.lines.splice(at + 1, 0, ...extra)
+      return
+    }
+  }
+  const first = written.find((g) => g.lines.length > 0)
+  if (first) first.lines.unshift(...extra)
+}
+
+/** Narration lines that still hold Latin words, put into Khmer words by
+ * Gemini (text only, one short call). On any failure they stay as they are. */
+async function khmerOnly(ai: GoogleGenAI, lines: string[], signal: AbortSignal): Promise<string[]> {
+  const prompt = [
+    'These lines of a Khmer story-recap narration will be read aloud by a Khmer voice that cannot read Latin letters.',
+    'Rewrite each line so that EVERY word is in Khmer script. Letters of another script mixed in by mistake (Thai, Myanmar, Indian) become the Khmer word that was meant. Translate English, game and system words into the natural Khmer words recap channels use (System -> ប្រព័ន្ធ, Level -> កម្រិត, Skill -> ជំនាញ, HP -> ឈាម, Boss -> មេធំ), write names as they sound in Khmer script, and a rank written with letters (S, SSS) as Khmer letters as it sounds. Keep everything else in the line exactly as it is.',
+    'Answer with the same number of lines, in the same order.',
+    JSON.stringify(lines)
+  ].join('\n')
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const call = new AbortController()
+    const stopCall = (): void => call.abort()
+    signal.addEventListener('abort', stopCall, { once: true })
+    const timer = setTimeout(stopCall, 60_000)
+    try {
+      const response = await ai.models.generateContent({
+        model: MODEL,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: { temperature: 0.2, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 1024 }, responseMimeType: 'application/json', responseJsonSchema: { type: 'object', properties: { lines: { type: 'array', items: { type: 'string' } } }, required: ['lines'] }, abortSignal: call.signal }
+      })
+      const parsed = JSON.parse(response.text || '{}') as { lines?: unknown }
+      if (Array.isArray(parsed.lines) && parsed.lines.length === lines.length) return parsed.lines.map((l, i) => (typeof l === 'string' && l.trim() ? l.trim() : lines[i]))
+    } catch {
+      if (signal.aborted) throw new CanceledError()
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stopCall)
+    }
+  }
+  return lines
 }
 
 /** Each group's lines and focus points, by the group numbers asked for; a
@@ -235,7 +380,7 @@ export function linesByGroup(batch: Pick<WrittenBatch, 'groups'>, firstGroup: nu
 const THIN_PASSAGE_CHARS = 70
 /** Above this share of thin passages, the batch is written once more. */
 const THIN_SHARE_LIMIT = 0.25
-const THIN_RETRY_NOTE = 'IMPORTANT: in a first try, many passages were a single short sentence. Every picture that is shown (not textOnly) needs 2 to 4 full sentences about what is in it and what it means for the story -- never one short line.'
+const THIN_RETRY_NOTE = 'IMPORTANT: in a first try, many passages were a single short sentence. Every picture that is shown (not textOnly) needs 2 or 3 full sentences -- but every sentence about something IN that picture: what is said there, what is done there, what is drawn there and what it means for the story. Never fill with a feeling, a thought or a plan the picture does not show (no "his face is full of determination", "the air is full of pressure"): a picture with little in it stays short.'
 
 /** The share of shown pictures (not only words) whose passage is thin. */
 export function thinShare(groups: WrittenGroup[]): number {
@@ -351,6 +496,8 @@ export async function generateManga(request: MangaRequest, onProgress: Progress)
     // 1-2. Read and write: the whole chapter in one call as a rule.
     const written: WrittenGroup[] = []
     let storySoFar = request.storySoFar?.trim() ?? ''
+    let afterOpening: string[] = []
+    const highlights: MangaHighlight[] = []
     let title = ''
     let shrunk = 0
     for (let firstGroup = 0; firstGroup < totalGroups; firstGroup += groupsPerCall) {
@@ -365,7 +512,7 @@ export async function generateManga(request: MangaRequest, onProgress: Progress)
         groups.push({ index: firstGroup + k, images })
       }
       report('writing', 25 + (firstGroup / totalGroups) * 15, 'Writing the recap…')
-      const prompt = batchPrompt(request.language, request.notes, storySoFar, firstGroup, part.length, totalGroups, groupSize, { continues: request.continues, more: request.more, previously: request.previously })
+      const prompt = batchPrompt(request.language, request.notes, storySoFar, firstGroup, part.length, totalGroups, groupSize, { continues: request.continues, more: request.more, previously: request.previously, seriesTitle: request.seriesTitle })
       const sizes = part.map((p) => p.length)
       let batch = await writeBatch(ai, prompt, groups, groupSize > 1, signal)
       // One picture at a time, a passage of one short line leaves the
@@ -380,13 +527,34 @@ ${THIN_RETRY_NOTE}`, groups, false, signal).catch(() => null)
         if (again && thinShare(linesByGroup(again, firstGroup, sizes)) < thinShare(linesByGroup(batch, firstGroup, sizes))) batch = again
       }
       written.push(...linesByGroup(batch, firstGroup, sizes))
+      if (firstGroup === 0 && !request.continues) afterOpening = batch.afterOpening ?? []
+      highlights.push(...highlightsOf(batch.highlights ?? [], groupsOfPaths, written))
       storySoFar = batch.storySoFar || storySoFar
       title ||= batch.title
     }
 
     // Pictures that are only words are left out; their words were told
     // with the pictures beside them.
-    if (request.language === 'km') for (const g of written) g.lines = g.lines.map(withoutLatinAsides).filter(Boolean)
+    // What the story is about (or the episode before), right after the
+    // channel opening: asked for apart so it is never left out.
+    if (afterOpening.length) insertAfterOpening(written, afterOpening, request.language)
+    if (request.language === 'km') {
+      // Digits and signs as Khmer words; Latin words and letters of other
+      // scripts still left are put into Khmer by one short call (the voice
+      // cannot read them).
+      for (const g of written) g.lines = g.lines.map((line) => speakableKhmer(withoutLatinAsides(line))).filter(Boolean)
+      // A linking phrase is for a jump to another place; Gemini put them
+      // in nearly every passage of one fight (2026-12-08).
+      spaceLinkPhrases(written)
+      const latin = written.flatMap((g, gi) => g.lines.flatMap((line, li) => (foreignWords(line).length ? [{ gi, li, line }] : [])))
+      if (latin.length) {
+        report('writing', 40, `Putting ${latin.length} ${latin.length === 1 ? 'line' : 'lines'} into plain Khmer…`)
+        const fixed = await khmerOnly(ai, latin.map((x) => x.line), signal)
+        latin.forEach((x, k) => {
+          written[x.gi].lines[x.li] = speakableKhmer(withoutLatinAsides(fixed[k] ?? x.line)) || x.line
+        })
+      }
+    }
     const shown = dropTextOnly(groupsOfPaths, written)
     if (shown.paths.length === 0) throw new Error('Every picture here is only words -- add the pictures of the chapter.')
     const shownPaths = shown.paths
@@ -508,7 +676,7 @@ ${THIN_RETRY_NOTE}`, groups, false, signal).catch(() => null)
     const narrationPath = join(outDir, 'narration.wav')
     await levelNarration(`${request.jobId}:level`, joined, narrationPath)
     await rm(joined, { force: true }).catch(() => undefined)
-    return { title: title || 'Manga', groups, skipped: shownGroups - voiced, narrationPath, leftOut: shown.leftOut, storySoFar }
+    return { title: title || 'Manga', groups, skipped: shownGroups - voiced, narrationPath, leftOut: shown.leftOut, storySoFar, highlights: pickHighlights(highlights, 6) }
   } finally {
     active.delete(request.jobId)
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined)

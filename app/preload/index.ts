@@ -478,6 +478,7 @@ const aiEditingApi = {
 const mangaApi = {
   pickImages: (): Promise<string[]> => ipcRenderer.invoke(MANGA_IPC.pickImages),
   thumbs: (paths: string[]): Promise<string[]> => ipcRenderer.invoke(MANGA_IPC.thumbs, paths),
+  saveThumbnail: (highlights: import('@shared/mangaRecap').MangaHighlight[], title: string): Promise<import('@shared/mangaRecap').MangaThumbnailResult> => ipcRenderer.invoke(MANGA_IPC.saveThumbnail, highlights, title),
   episodes: (link: string): Promise<import('@shared/mangaRecap').MangaEpisodesResult> => ipcRenderer.invoke(MANGA_IPC.episodes, link),
   getChapter: (jobId: string, pageUrl: string): Promise<MangaScenesResult> => ipcRenderer.invoke(MANGA_IPC.getChapter, jobId, pageUrl),
   cutScenes: (jobId: string, paths: string[]): Promise<MangaScenesResult> => ipcRenderer.invoke(MANGA_IPC.cutScenes, jobId, paths),

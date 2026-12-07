@@ -308,6 +308,7 @@ declare global {
       manga: {
         pickImages: () => Promise<string[]>
         thumbs: (paths: string[]) => Promise<string[]>
+        saveThumbnail: (highlights: import('@shared/mangaRecap').MangaHighlight[], title: string) => Promise<import('@shared/mangaRecap').MangaThumbnailResult>
         episodes: (link: string) => Promise<import('@shared/mangaRecap').MangaEpisodesResult>
         getChapter: (jobId: string, pageUrl: string) => Promise<import('@shared/mangaRecap').MangaScenesResult>
         cutScenes: (jobId: string, paths: string[]) => Promise<import('@shared/mangaRecap').MangaScenesResult>

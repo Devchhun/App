@@ -1,7 +1,8 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
-import { MANGA_IPC, sortPanelPaths, type MangaEpisodesResult, type MangaIpcResult, type MangaProgress, type MangaRequest, type MangaScenesResult } from '@shared/mangaRecap'
+import { MANGA_IPC, sortPanelPaths, type MangaEpisodesResult, type MangaHighlight, type MangaThumbnailResult, type MangaIpcResult, type MangaProgress, type MangaRequest, type MangaScenesResult } from '@shared/mangaRecap'
 import { SUPPORTED_IMAGE_EXTENSIONS } from '@shared/media'
 import { cancelManga, generateManga } from '../manga/mangaRecapService'
+import { saveMangaThumbnail } from '../manga/mangaThumbnail'
 import { cutIntoScenes, downloadChapter, listEpisodes, makeBackdrops } from '../manga/mangaChapter'
 import { CanceledError, cancelJob } from '../media/jobRunner'
 import { registerMediaToken } from '../media/protocol'
@@ -28,6 +29,14 @@ export function registerMangaIpc(): void {
     if (!Array.isArray(paths)) return []
     const images = new Set(SUPPORTED_IMAGE_EXTENSIONS.map((e) => `.${String(e).replace(/^\./, '').toLowerCase()}`))
     return paths.map((p) => (typeof p === 'string' && images.has(extname(p).toLowerCase()) && existsSync(p) ? registerMediaToken(p) : ''))
+  })
+  ipcMain.handle(MANGA_IPC.saveThumbnail, async (event, highlights: unknown, title: unknown): Promise<MangaThumbnailResult> => {
+    try {
+      const list = Array.isArray(highlights) ? (highlights as MangaHighlight[]).filter((h) => h && typeof h.path === 'string') : []
+      return await saveMangaThumbnail(BrowserWindow.fromWebContents(event.sender), list, String(title ?? ''))
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
   })
   ipcMain.handle(MANGA_IPC.episodes, async (_event, link: unknown): Promise<MangaEpisodesResult> => {
     try {

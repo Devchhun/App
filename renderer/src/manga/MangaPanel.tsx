@@ -3,7 +3,7 @@ import { ChevronDownIcon, GridViewIcon, MicrophoneIcon, PlusIcon, SparkleIcon, T
 import type { Scene } from '@shared/project'
 import { kiriVoiceOf, type KiriVoice } from '@shared/kiriTts'
 import { PLAIN_TEXT_POSITION } from '@shared/plainText'
-import { MANGA_TRIO_SIZE, sortPanelPaths, type MangaLanguage, type MangaLayout, type MangaProgress, type MangaRequest, type MangaResult } from '@shared/mangaRecap'
+import { MANGA_THUMBNAIL_COUNT, MANGA_TRIO_SIZE, pickHighlights, sortPanelPaths, type MangaHighlight, type MangaLanguage, type MangaLayout, type MangaProgress, type MangaRequest, type MangaResult } from '@shared/mangaRecap'
 import type { MangaEpisode } from '@shared/mangaStrip'
 import { useMedia } from '../media/MediaContext'
 import { useSequence } from '../sequence/SequenceContext'
@@ -17,6 +17,7 @@ import { useChangeAspectRatio } from '../scenes/useAspectRatioChange'
 import { keepChosenAspectRatio } from '../scenes/useAutoAspectRatio'
 import { loadStoryNarratorVoiceId } from '../dubbing/savedVoices'
 import { useProject } from '../project/ProjectContext'
+import { useConfirm } from '../ui/ConfirmDialog'
 import { storeRecapScript } from '../aiScript/useRecapNarration'
 import { MANGA_SUBTITLE_REASON, mangaScriptFromPassages } from './mangaScript'
 import { MAX_NUMBERED_CHAPTERS, numberedChapterLink, numberedChapters, type NumberedChapterLink } from './chapterLinks'
@@ -34,6 +35,19 @@ const FORM_KEY = 'cae-ai-manga-form-v1'
 const STORY_KEY = 'cae-ai-manga-story-v1:'
 /** The chapter being worked on, per project: link, title, panels, range. */
 const CHAPTER_KEY = 'cae-ai-manga-chapter-v1:'
+/** The strongest pictures of the project's manga video (for its thumbnail). */
+const HIGHLIGHTS_KEY = 'cae-ai-manga-highlights-v1:'
+/** Pictures kept to choose from: one taken out, the next comes in. */
+const HIGHLIGHTS_KEPT = 8
+
+function readHighlights(projectId: string | null): MangaHighlight[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(`${HIGHLIGHTS_KEY}${projectId ?? 'draft'}`) ?? '[]') as unknown
+    return Array.isArray(list) ? list.filter((h): h is MangaHighlight => !!h && typeof h.path === 'string' && Number.isFinite(h.power)) : []
+  } catch {
+    return []
+  }
+}
 
 interface SavedChapter {
   chapterUrl: string
@@ -124,6 +138,7 @@ export function MangaPanel(): JSX.Element {
   const { items, importPaths } = useMedia()
   const { sequence, restoreSequence } = useSequence()
   const { projectId } = useProject()
+  const confirm = useConfirm()
   const { scenesByMedia, insertScenes } = useScenes()
   const { brandPreset } = useBrandPreset()
   const { openSettings } = useUiState()
@@ -164,8 +179,15 @@ export function MangaPanel(): JSX.Element {
   const placedRef = useRef<((ok: boolean) => void) | null>(null)
   // The panels' pictures for the grid (app-media:// links from the main process).
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
+  // The strongest pictures (Gemini's picks), for the video's thumbnail.
+  const [highlights, setHighlights] = useState<MangaHighlight[]>(() => readHighlights(projectId))
+  const [savingThumbnail, setSavingThumbnail] = useState(false)
+  const shownHighlights = highlights.slice(0, MANGA_THUMBNAIL_COUNT)
   useEffect(() => {
-    const missing = panels.filter((path) => !thumbs[path])
+    try { localStorage.setItem(`${HIGHLIGHTS_KEY}${projectId ?? 'draft'}`, JSON.stringify(highlights)) } catch { /* only the picks are lost */ }
+  }, [projectId, highlights])
+  useEffect(() => {
+    const missing = [...panels, ...shownHighlights.map((h) => h.path)].filter((path, i, all) => !thumbs[path] && all.indexOf(path) === i)
     if (missing.length === 0) return
     let stale = false
     void window.api.manga.thumbs(missing).then((urls) => {
@@ -177,7 +199,7 @@ export function MangaPanel(): JSX.Element {
       })
     })
     return () => { stale = true }
-  }, [panels, thumbs])
+  }, [panels, thumbs, shownHighlights])
 
   useEffect(() => {
     try { localStorage.setItem(FORM_KEY, JSON.stringify(form)) } catch { /* only the remembered form is lost */ }
@@ -283,6 +305,15 @@ export function MangaPanel(): JSX.Element {
     })
   }
 
+  /** The chapter after `number`: from the comic's chapter list, else from
+   * the number in the loaded link (".../chapter-5/" -> ".../chapter-6/"). */
+  const chapterAfter = (number: number): MangaEpisode | null => {
+    const listed = episodes?.filter((e) => e.number > number).sort((a, b) => a.number - b.number)[0]
+    if (listed) return listed
+    const link = numberedChapterLink(loadedUrl)
+    return link ? numberedChapters(link, number + 1, number + 1)[0] ?? null : null
+  }
+
   const cutPanels = (): void => {
     if (panels.length) void loadScenes((id) => window.api.manga.cutScenes(id, panels), 'cutting')
   }
@@ -294,6 +325,27 @@ export function MangaPanel(): JSX.Element {
     }
     const before = storyBefore()
     const number = loadedUrl ? chapterNumberOf(loadedUrl, episodes, samePage) : null
+    // The pictures still loaded are a chapter this video already tells:
+    // clicking again told Chapter 5 twice (2026-12-08). The next chapter is
+    // offered instead.
+    if (number !== null && madeHere.includes(number)) {
+      const next = chapterAfter(number)
+      if (next && !madeHere.includes(next.number)) {
+        const ok = await confirm({
+          title: `Chapter ${number} is already on the Timeline`,
+          message: [`The pictures loaded now are Chapter ${number}, which this video already tells -- making them again would tell the same chapter twice.`, `Make Chapter ${next.number} (the next one) instead?`],
+          confirmLabel: `Make Chapter ${next.number}`
+        })
+        if (ok) await makeChapters([next])
+        return
+      }
+      const again = await confirm({
+        title: `Chapter ${number} is already on the Timeline`,
+        message: `This video already tells Chapter ${number}. Make it again anyway? It will be told twice.`,
+        confirmLabel: `Make Chapter ${number} again`
+      })
+      if (!again) return
+    }
     if (before) return void (await makeChapter(panels, { storySoFar: before, continues: true }, number))
     // A new episode of a series made before: told on from its story.
     const earlier = storyBeforeChapter(series, number)
@@ -321,6 +373,21 @@ export function MangaPanel(): JSX.Element {
 
   /** One chapter: written, voiced and placed after what is on the Timeline.
    * Resolves with the story so far once it is there (null: it failed). */
+  /** The series' title ("Read Manga X - Chapter 1" -> "X"): for the channel
+   * opening and the thumbnail's file names. */
+  const seriesTitleNow = (): string => (comicTitle || chapterTitle).replace(/^read\s+(manga\s+)?/i, '').replace(/\s*[-–|:]\s*chapter\s*\d+.*$/i, '').trim()
+
+  const saveThumbnail = async (): Promise<void> => {
+    setSavingThumbnail(true)
+    try {
+      const saved = await window.api.manga.saveThumbnail(shownHighlights, seriesTitleNow() || 'Manga')
+      if (saved.ok) setNote(`Thumbnail saved in ${saved.folder}`)
+      else if (!saved.canceled) setError(saved.error)
+    } finally {
+      setSavingThumbnail(false)
+    }
+  }
+
   const makeChapter = async (paths: string[], extra: Pick<MangaRequest, 'storySoFar' | 'continues' | 'more' | 'previously'>, chapterNumber: number | null = null, chapterLink = loadedUrl): Promise<string | null> => {
     if (!paths.length || !form.voice) return null
     const id = `manga-${Date.now()}`
@@ -332,7 +399,8 @@ export function MangaPanel(): JSX.Element {
     // An empty project becomes 16:9 (see the placing below), the shape of a
     // YouTube recap; otherwise the project's own.
     const empty = !sequence.clips.some((c) => c.type === 'video' || c.type === 'image')
-    const answer = await window.api.manga.generate({ jobId: id, imagePaths: paths, voice: form.voice, language: form.language, notes: form.notes, groupSize: trio ? MANGA_TRIO_SIZE : 1, aspect: empty ? '16:9' : brandPreset.defaultAspectRatio, ...extra })
+    const seriesTitle = seriesTitleNow()
+    const answer = await window.api.manga.generate({ jobId: id, imagePaths: paths, voice: form.voice, language: form.language, notes: form.notes, groupSize: trio ? MANGA_TRIO_SIZE : 1, aspect: empty ? '16:9' : brandPreset.defaultAspectRatio, seriesTitle, ...extra })
     setJobId(null)
     setProgress(null)
     if (!answer.ok) {
@@ -347,6 +415,10 @@ export function MangaPanel(): JSX.Element {
     void importPaths(jobFiles(pending.current))
     if (!(await placedOk)) return null
     rememberStory(answer.data.storySoFar ?? '')
+    // A new video picks its thumbnail afresh; a chapter told on in the same
+    // video competes with the ones before it.
+    const picks = answer.data.highlights ?? []
+    setHighlights((current) => pickHighlights([...(extra.continues ? current : []), ...picks], HIGHLIGHTS_KEPT))
     // For the next episode, whenever it is made.
     rememberChapter(seriesKeyOf(chapterLink), chapterNumber, answer.data.storySoFar ?? '', comicTitle || answer.data.title)
     markChapterMade(projectId, seriesKeyOf(chapterLink), chapterNumber)
@@ -632,6 +704,20 @@ export function MangaPanel(): JSX.Element {
           </>
         )}
 
+        {shownHighlights.length > 0 && (
+          <div className="manga-studio-thumbnail">
+            <span className="manga-studio-thumbnail-label" title="The pictures with the most power in this story (Gemini's picks), for the video's thumbnail. ✕ swaps one for the next strongest.">Thumbnail</span>
+            {shownHighlights.map((h) => (
+              <span key={h.path} className="manga-studio-thumbnail-pick" title={`${h.why || 'A strong moment'} · power ${h.power}/10`}>
+                {thumbs[h.path] ? <img src={thumbs[h.path]} alt="" draggable={false} /> : <span className="manga-studio-thumb-wait" />}
+                <button type="button" title="Not this one (the next strongest comes in)" onClick={() => setHighlights((list) => list.filter((x) => x.path !== h.path))}>✕</button>
+              </span>
+            ))}
+            <button type="button" className="manga-studio-thumbnail-save" disabled={savingThumbnail} title="Save these pictures in a folder, with a ready 1280x720 thumbnail made of them side by side (the strongest in the middle)" onClick={() => void saveThumbnail()}>
+              {savingThumbnail ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        )}
         {run && (
           <p className="manga-studio-status manga-studio-status-info">
             Chapter {run.index + 1} of {run.total}: {run.title}

@@ -10,6 +10,8 @@ import { canSplitClip } from '../sequence/sequenceOps'
 import { findOrCreateTrack, type OccupiedRange } from './trackModel'
 import { AddTrackButton } from './AddTrackButton'
 import { CastGlyph, CastWindow } from '../dubbing/CastWindow'
+import { useRemoveSilences } from './useRemoveSilences'
+import { silenceTargetClip } from './silenceCut'
 import { ToggleButton } from './ToggleButton'
 import { SelectionToolButton } from './SelectionToolButton'
 import { TimelineViewOptionsMenu } from './TimelineViewOptionsMenu'
@@ -81,6 +83,7 @@ interface Props {
 export function TimelineToolbar({ onZoom, timelineDuration, onDeleteSelection, hasAdditionalSelection = false }: Props): JSX.Element {
   const zoomSliderRef = useRef<HTMLDivElement | null>(null)
   const [castOpen, setCastOpen] = useState(false)
+  const { removeSilences, busyClipId: removingSilences } = useRemoveSilences()
   const { items, selectedId } = useMedia()
   const { currentTime } = usePlaybackTime()
   const { scenesByMedia, selectedSceneId, deleteScene, splitScene, insertScene } = useScenes()
@@ -409,6 +412,20 @@ export function TimelineToolbar({ onZoom, timelineDuration, onDeleteSelection, h
           <CastGlyph size={13} /> Cast
         </button>
         {castOpen && <CastWindow onClose={() => setCastOpen(false)} />}
+        {/* Remove Silences: the voice's pauses out of every track at once
+            (the selected sound clip, else the longest -- the narration). */}
+        {(() => {
+          const target = silenceTargetClip(sequence.clips, selectedTimelineClipIds)
+          return (
+            <ToggleButton
+              icon={<SilenceCutGlyph />}
+              label={removingSilences ? 'Removing Silences…' : target ? 'Remove Silences -- cut the pauses out of the voice; pictures, video, characters and subtitles are cut at the same moments' : 'Remove Silences -- put a voice (a sound clip) on the Timeline first'}
+              active={removingSilences !== null}
+              disabled={!target || removingSilences !== null}
+              onClick={() => target && void removeSilences(target.id)}
+            />
+          )
+        })()}
       </div>
 
       <div className="timeline-tool-group timeline-tool-group-right">
@@ -498,5 +515,15 @@ export function TimelineToolbar({ onZoom, timelineDuration, onDeleteSelection, h
         </div>
       </div>
     </div>
+  )
+}
+
+/** A waveform with a gap cut out of it. */
+function SilenceCutGlyph(): JSX.Element {
+  return (
+    <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden>
+      <path d="M2 10v0M4.5 7v6M7 5v10M13 6v8M15.5 8v4M18 10v0" />
+      <path d="M9.4 3.5v13M10.6 3.5v13" strokeDasharray="1.6 1.8" strokeWidth={1.2} />
+    </svg>
   )
 }

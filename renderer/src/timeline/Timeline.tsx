@@ -26,6 +26,7 @@ import { normalizeRect, clipsInRect, applyBoxSelection, clampBoxSelectionX, type
 import { canSplitClip, hasVocalsRemoved, videoFilesInOrder } from '../sequence/sequenceOps'
 import { updateClipSelection, type ClickModifiers } from '../sequence/sequenceSelection'
 import { canFreezeFrame as canFreezeFrameCheck, useFreezeFrame } from './useFreezeFrame'
+import { useRemoveSilences } from './useRemoveSilences'
 import { findGapAt } from './gapOps'
 import { computeZoomAroundCursor } from './zoomMath'
 import { DEFAULT_TIMELINE_VIEW_PREFS } from './timelineViewPrefs'
@@ -165,6 +166,7 @@ export function Timeline(): JSX.Element {
     timelinePanelHeightPx
   } = useTimelineView()
   const { triggerFreezeFrame } = useFreezeFrame()
+  const { removeSilences, busyClipId: removingSilencesClipId } = useRemoveSilences()
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   /** The subtitle being typed / voiced in place (see SubtitleQuickEditor). */
   const [subtitleEditor, setSubtitleEditor] = useState<{ segmentId: string; isNew: boolean } | null>(null)
@@ -1083,6 +1085,13 @@ export function Timeline(): JSX.Element {
           disabled: clip.type !== 'video' || !!clip.linkedClipId || !media?.metadata?.hasAudio
         },
         { label: 'Save Audio as WAV…', onClick: () => void handleSaveAudioWav(clip), disabled: clip.type === 'image' || (clip.type === 'video' && !media?.metadata?.hasAudio) },
+        // The voice's pauses out of the whole Timeline, every track at the
+        // same moments (useRemoveSilences / silenceCut.ts).
+        {
+          label: removingSilencesClipId === clip.id ? 'Removing Silences…' : 'Remove Silences (all tracks follow)',
+          onClick: () => void removeSilences(clip.id),
+          disabled: clip.type !== 'audio' || clip.locked || removingSilencesClipId !== null
+        },
         {
           label: removingVocalsClipId === clip.id ? 'Removing Vocal…' : 'Remove Vocal',
           onClick: () => void handleRemoveVocal(clip),
@@ -1172,7 +1181,9 @@ export function Timeline(): JSX.Element {
       handleRemoveVocalAll,
       runRemoveVocalAtLines,
       aiDubber.segments.length,
-      handleSaveAudioWav
+      handleSaveAudioWav,
+      removeSilences,
+      removingSilencesClipId
     ]
   )
 

@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { packVoiceTakes, sentenceBreaks, voiceCutShort, withoutLatinAsides, asMangaMotion, isGoodCutout, joinPause, mangaClipMotion, panelPan, sortPanelPaths, timeLines, trioPlacement } from './mangaRecap'
+import { pickHighlights, thumbnailFilter, thumbnailOrder, packVoiceTakes, sentenceBreaks, voiceCutShort, withoutLatinAsides, asMangaMotion, isGoodCutout, joinPause, mangaClipMotion, panelPan, sortPanelPaths, timeLines, trioPlacement } from './mangaRecap'
+
+describe('thumbnail', () => {
+  const h = (path: string, power: number) => ({ path, power, why: '', focusX: 0.5, focusY: 0.5 })
+  it('picks the strongest pictures once each, the strongest in the middle', () => {
+    const picked = pickHighlights([h('a', 6), h('b', 9), h('c', 9), h('b', 9), h('d', 7)], 3)
+    expect(picked.map((p) => p.path)).toEqual(['b', 'c', 'd'])
+    expect(thumbnailOrder(picked).map((p) => p.path)).toEqual(['c', 'b', 'd'])
+  })
+  it('fills 1280x720 with the pictures side by side', () => {
+    const f = thumbnailFilter([{ focusX: 0.2, focusY: 0 }, { focusX: 0.5, focusY: 0.5 }, { focusX: 2, focusY: 0.5 }])
+    expect(f).toContain("[0:v]scale=427:720:force_original_aspect_ratio=increase,crop=427:720:'max(0,min(iw-ow,0.200*iw-ow/2))':'max(0,min(ih-oh,0.000*ih-oh/2))',setsar=1[p0]")
+    expect(f).toContain('[2:v]scale=426:720')
+    expect(f).toContain("min(iw-ow,1.000*iw-ow/2)")
+    expect(f).toContain('[p0][p1][p2]hstack=inputs=3,drawbox=x=425:y=0:w=4:h=720:color=black:t=fill,drawbox=x=852')
+    expect(thumbnailFilter([{ focusX: 0.5, focusY: 0.5 }])).toMatch(/\[p0\]format=yuvj420p$/)
+  })
+})
 
 describe('sortPanelPaths', () => {
   it('reads numbers in names as numbers', () => {

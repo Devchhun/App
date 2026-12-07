@@ -15,6 +15,8 @@ export const MANGA_IPC = {
   backdrops: 'manga:backdrops',
   /** Picture paths -> app-media:// links, for the panel grid. */
   thumbs: 'manga:thumbs',
+  /** The strongest pictures saved, with a 1280x720 thumbnail made of them. */
+  saveThumbnail: 'manga:save-thumbnail',
   /** A MangaToon link -> every chapter of its comic. */
   episodes: 'manga:episodes',
   generate: 'manga:generate',
@@ -49,6 +51,9 @@ export interface MangaRequest {
    * before (storySoFar is their story, from the series memory): it opens
    * with a short reminder of what happened, then carries on. */
   previously?: boolean
+  /** The series' title as the site gives it (the opening names it in the
+   * narration language). */
+  seriesTitle?: string
 }
 
 export type MangaEpisodesResult = { ok: true; title: string; episodes: Array<{ number: number; title: string; url: string }> } | { ok: false; error: string }
@@ -93,6 +98,63 @@ export interface MangaResult {
   narrationPath?: string
   /** The story up to the end of this chapter, in English, for the next. */
   storySoFar?: string
+  /** The pictures with the most power (for the video's thumbnail), the
+   * strongest first. */
+  highlights?: MangaHighlight[]
+}
+
+/** A picture strong enough for the thumbnail: a big attack, a power
+ * awakening, a monster, a furious face (Gemini's pick, 1-10). */
+export interface MangaHighlight {
+  path: string
+  power: number
+  why: string
+  /** Where its action is (0-1), to crop around. */
+  focusX: number
+  focusY: number
+}
+
+/** Pictures in a video's thumbnail. */
+export const MANGA_THUMBNAIL_COUNT = 3
+
+export type MangaThumbnailResult = { ok: true; folder: string; files: string[] } | { ok: false; error: string; canceled?: boolean }
+
+/** The strongest `count` pictures, each once, the strongest first (the
+ * earlier one first when two are as strong). */
+export function pickHighlights(list: MangaHighlight[], count: number): MangaHighlight[] {
+  const seen = new Set<string>()
+  return list
+    .map((h, i) => ({ h, i }))
+    .sort((a, b) => b.h.power - a.h.power || a.i - b.i)
+    .map(({ h }) => h)
+    .filter((h) => (seen.has(h.path) ? false : (seen.add(h.path), true)))
+    .slice(0, count)
+}
+
+/** The thumbnail's order, left to right: the strongest in the middle. */
+export function thumbnailOrder<T>(strongestFirst: T[]): T[] {
+  if (strongestFirst.length < 3) return strongestFirst
+  const [a, b, c, ...rest] = strongestFirst
+  return [b, a, c, ...rest].slice(0, 3)
+}
+
+/** The ffmpeg filter making a 1280x720 thumbnail of the pictures (one input
+ * each, in order) side by side: each one fills its part of the frame,
+ * cropped around its action, with a thin dark line between them. */
+export function thumbnailFilter(pictures: Array<Pick<MangaHighlight, 'focusX' | 'focusY'>>, width = 1280, height = 720): string {
+  const n = Math.max(1, pictures.length)
+  const base = Math.floor(width / n)
+  const widths = pictures.map((_, i) => base + (i < width - base * n ? 1 : 0))
+  const clamp = (v: number): string => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5).toFixed(3)
+  const parts = pictures.map((p, i) => `[${i}:v]scale=${widths[i]}:${height}:force_original_aspect_ratio=increase,crop=${widths[i]}:${height}:'max(0,min(iw-ow,${clamp(p.focusX)}*iw-ow/2))':'max(0,min(ih-oh,${clamp(p.focusY)}*ih-oh/2))',setsar=1[p${i}]`)
+  // 4:2:0 JPEG: what every site takes.
+  if (pictures.length === 1) return `${parts[0]};[p0]format=yuvj420p`
+  let x = 0
+  const lines = widths.slice(0, -1).map((w) => {
+    x += w
+    return `drawbox=x=${x - 2}:y=0:w=4:h=${height}:color=black:t=fill`
+  })
+  return `${parts.join(';')};${pictures.map((_, i) => `[p${i}]`).join('')}hstack=inputs=${pictures.length},${lines.join(',')},format=yuvj420p`
 }
 
 /** The paths in groups of `size`, in order (the last may be smaller). */
