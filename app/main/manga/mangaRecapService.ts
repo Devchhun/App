@@ -2,8 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { GoogleGenAI } from '@google/genai'
-import type { MangaGroupResult, MangaProgress, MangaRequest, MangaResult } from '@shared/mangaRecap'
-import { MANGA_MOTIONS, asMangaMotion, groupPaths, isGoodCutout, voiceCutShort, withoutLatinAsides, joinPause, panelSeconds, timeLines, type MangaMotion } from '@shared/mangaRecap'
+import type { MangaGroupResult, MangaProgress, MangaRequest, MangaResult, Silence } from '@shared/mangaRecap'
+import { MANGA_MOTIONS, asMangaMotion, groupPaths, isGoodCutout, packVoiceTakes, sentenceBreaks, voiceCutShort, withoutLatinAsides, joinPause, panelSeconds, timeLines, type MangaMotion } from '@shared/mangaRecap'
 import { removeImageBackground } from '../media/removeBackground'
 import { createGemini } from '../ai/geminiClient'
 import { getGeminiApiKey } from '../ai/geminiApiKeyStore'
@@ -28,10 +28,11 @@ export async function levelNarration(jobId: string, inputPath: string, outputPat
  *               past BATCH panels), works out the plot, and retells it as
  *               one connected recap: a passage for each group of panels
  *               shown together, each passage carrying on from the last.
- *   3. voicing  KiriTTS speaks each passage into one WAV (a passage read
- *               in one go flows better than a line per picture), kept with
- *               the app's data, never the temp folder; the passages are
- *               then joined into one narration and levelled.
+ *   3. voicing  KiriTTS reads several passages in one take (one voice,
+ *               read on without a break), cut back into a WAV per passage
+ *               at the pauses between sentences; kept with the app's data,
+ *               never the temp folder; then joined into one narration and
+ *               levelled.
  *
  * The groups are placed on the Timeline by the renderer
  * (renderer/src/manga/mangaPlacement.ts): a group lasts as long as its passage. */
@@ -308,6 +309,17 @@ export async function cutoutPixels(jobId: string, path: string): Promise<Uint8Ar
 }
 
 /** Seconds of quiet at the end of a voice file (below -40 dB). */
+/** Every pause in a voice: quieter than -35 dB for at least 80 ms. */
+export async function silencesIn(jobId: string, path: string): Promise<Silence[]> {
+  const { stdout } = await runFfmpeg(jobId, ['-v', 'error', '-i', path, '-af', 'aformat=channel_layouts=mono,silencedetect=noise=-35dB:d=0.08,ametadata=mode=print:file=-', '-f', 'null', '-'], { captureStdout: true })
+  const text = (stdout ?? Buffer.alloc(0)).toString()
+  const starts = [...text.matchAll(/silence_start=([\d.]+)/g)].map((m) => Number(m[1]))
+  const ends = [...text.matchAll(/silence_end=([\d.]+)/g)].map((m) => Number(m[1]))
+  return starts.map((start, i) => ({ start, end: ends[i] ?? Number.POSITIVE_INFINITY }))
+}
+
+const round3 = (n: number): number => Math.round(n * 1000) / 1000 + 0
+
 export async function trailingSilence(jobId: string, path: string, seconds: number): Promise<number> {
   const { stdout } = await runFfmpeg(jobId, ['-v', 'error', '-i', path, '-af', 'aformat=channel_layouts=mono,silencedetect=noise=-40dB:d=0.03,ametadata=mode=print:file=-', '-f', 'null', '-'], { captureStdout: true })
   const text = (stdout ?? Buffer.alloc(0)).toString()
@@ -400,42 +412,91 @@ ${THIN_RETRY_NOTE}`, groups, false, signal).catch(() => null)
       }
     }
 
-    // 4. Voice every passage, a few at once.
+    // 4. The voice: several passages read in one take (one voice, read on
+    // without a break -- passage by passage each one sounded a little
+    // different), the take then cut back into its passages at the pauses
+    // between sentences. A take that cannot be cut is voiced passage by
+    // passage, as before.
     const outDir = await createDubAudioWorkDir('manga-')
     const results: Array<MangaGroupResult | null> = new Array(shownGroups).fill(null)
     let done = 0
     let fatal: string | null = null
-    let next = 0
-    const worker = async (): Promise<void> => {
-      while (next < shownGroups) {
-        const g = next++
-        if (signal.aborted) throw new CanceledError()
-        const group = passages[g]
-        const text = group.lines.join(' ')
-        const audioPath = join(outDir, `passage-${String(g + 1).padStart(4, '0')}.wav`)
-        let audioSeconds = 0
-        if (text && !fatal) {
-          try {
-            // A voice cut to a fraction of its passage is asked again.
-            for (let attempt = 1; attempt <= 3; attempt++) {
-              await kiriSpeakLine(request.voice, text, audioPath, { signal })
-              audioSeconds = (await probeMedia(audioPath)).durationSeconds
-              if (!voiceCutShort(text, audioSeconds)) break
-            }
-          } catch (error) {
-            if (signal.aborted) throw new CanceledError()
-            // A bad key, no credits or no connection fails every passage alike.
-            if (error instanceof KiriTtsError && (error.status === 401 || error.status === 402 || error.status === 403 || error.status < 0)) fatal = error.message
-            audioSeconds = 0
-          }
+    const passageText = (g: number): string => passages[g].lines.join(' ').trim()
+    const sentencesOf = (g: number): string[] => passages[g].lines.map((l) => l.trim()).filter(Boolean)
+    const passageFile = (g: number): string => join(outDir, `passage-${String(g + 1).padStart(4, '0')}.wav`)
+    const finish = async (g: number, audioPath: string, audioSeconds: number, lines: MangaGroupResult['lines']): Promise<void> => {
+      const pauseAfter = audioSeconds > 0 ? joinPause(await trailingSilence(`${request.jobId}:tail:${g}`, audioPath, audioSeconds).catch(() => 0)) : 0
+      results[g] = { imagePaths: shownPaths[g], focus: passages[g].focus, audioPath: audioSeconds > 0 ? audioPath : '', audioSeconds, pauseAfter, lines, motions: passages[g].motion, cutouts: cutouts[g] }
+      done++
+      report('voicing', 50 + (done / shownGroups) * 45, `Voicing passage ${done} of ${shownGroups}…`)
+    }
+    /** KiriTTS reads `text` into `path`; a voice cut to a fraction of its
+     * text is asked again. Its length, or 0 when it failed. */
+    const speak = async (text: string, path: string): Promise<number> => {
+      if (!text || fatal) return 0
+      try {
+        let seconds = 0
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          await kiriSpeakLine(request.voice, text, path, { signal })
+          seconds = (await probeMedia(path)).durationSeconds
+          if (!voiceCutShort(text, seconds)) return seconds
         }
-        const pauseAfter = audioSeconds > 0 ? joinPause(await trailingSilence(`${request.jobId}:tail:${g}`, audioPath, audioSeconds).catch(() => 0)) : 0
-        results[g] = { imagePaths: shownPaths[g], focus: group.focus, audioPath: audioSeconds > 0 ? audioPath : '', audioSeconds, pauseAfter, lines: timeLines(group.lines, audioSeconds), motions: group.motion, cutouts: cutouts[g] }
-        done++
-        report('voicing', 50 + (done / shownGroups) * 45, `Voicing passage ${done} of ${shownGroups}…`)
+        return seconds
+      } catch (error) {
+        if (signal.aborted) throw new CanceledError()
+        // A bad key, no credits or no connection fails every passage alike.
+        if (error instanceof KiriTtsError && (error.status === 401 || error.status === 402 || error.status === 403 || error.status < 0)) fatal = error.message
+        return 0
       }
     }
-    await Promise.all(Array.from({ length: Math.min(VOICES_AT_ONCE, shownGroups) }, worker))
+    const alone = async (g: number): Promise<void> => {
+      if (signal.aborted) throw new CanceledError()
+      const text = passageText(g)
+      const audioPath = passageFile(g)
+      const audioSeconds = await speak(text, audioPath)
+      await finish(g, audioPath, audioSeconds, timeLines(passages[g].lines, audioSeconds))
+    }
+    const take = async (gs: number[]): Promise<void> => {
+      if (signal.aborted) throw new CanceledError()
+      if (gs.length === 1) return alone(gs[0])
+      const text = gs.map(passageText).join(' ')
+      const takePath = join(outDir, `take-${String(gs[0] + 1).padStart(4, '0')}.wav`)
+      const seconds = await speak(text, takePath)
+      const sentences = gs.map(sentencesOf)
+      const flat = sentences.flat()
+      const breaks = seconds > 0 && !voiceCutShort(text, seconds) ? sentenceBreaks(flat.map((t) => t.replace(/\s+/g, '').length), await silencesIn(`${request.jobId}:pauses:${gs[0]}`, takePath).catch(() => []), seconds) : null
+      if (!breaks) {
+        await rm(takePath, { force: true }).catch(() => undefined)
+        if (fatal) {
+          for (const g of gs) await finish(g, '', 0, [])
+          return
+        }
+        for (const g of gs) await alone(g)
+        return
+      }
+      // Sentence k runs from edge[k] to edge[k + 1].
+      const edge = [0, ...breaks, seconds]
+      let k = 0
+      for (const [n, g] of gs.entries()) {
+        const count = sentences[n].length
+        const from = edge[k]
+        const to = edge[k + count]
+        const audioPath = passageFile(g)
+        await runFfmpeg(`${request.jobId}:cut:${g}`, ['-y', '-v', 'error', '-i', takePath, '-af', `atrim=start=${from.toFixed(4)}:end=${to.toFixed(4)},asetpts=N/SR/TB`, '-c:a', 'pcm_s16le', audioPath])
+        const audioSeconds = (await probeMedia(audioPath)).durationSeconds
+        const lines = sentences[n].map((line, i) => ({ text: line, start: Math.max(0, round3(edge[k + i] - from)), end: i === count - 1 ? round3(audioSeconds) : Math.min(audioSeconds, round3(edge[k + i + 1] - from)) }))
+        await finish(g, audioPath, audioSeconds, lines)
+        k += count
+      }
+      await rm(takePath, { force: true }).catch(() => undefined)
+    }
+    for (let g = 0; g < shownGroups; g++) if (!passageText(g)) await finish(g, '', 0, [])
+    const takes = packVoiceTakes(Array.from({ length: shownGroups }, (_, g) => passageText(g)))
+    let nextTake = 0
+    const worker = async (): Promise<void> => {
+      while (nextTake < takes.length) await take(takes[nextTake++])
+    }
+    await Promise.all(Array.from({ length: Math.min(VOICES_AT_ONCE, takes.length) }, worker))
     const groups = results.filter((g): g is MangaGroupResult => !!g)
     const voiced = groups.filter((g) => g.audioSeconds > 0).length
     if (voiced === 0) throw new Error(fatal ?? 'KiriTTS made no voice for any passage. Check the KiriTTS key and credits in Settings.')

@@ -32,6 +32,9 @@
   line-height: 1.4;
 }
 .grc *, .grc *::before, .grc *::after { box-sizing: border-box; }
+/* The panel scrolls as a whole: none of its parts is squeezed to fit (the
+   files strip, which scrolls sideways, would shrink to a sliver). */
+.grc > * { flex-shrink: 0; }
 .grc button { font: inherit; cursor: pointer; }
 .grc button:disabled { opacity: 0.45; cursor: default; }
 .grc button:focus-visible { outline: 2px solid var(--grc-cyan); outline-offset: 2px; }

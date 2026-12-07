@@ -20,7 +20,7 @@ import { useProject } from '../project/ProjectContext'
 import { storeRecapScript } from '../aiScript/useRecapNarration'
 import { MANGA_SUBTITLE_REASON, mangaScriptFromPassages } from './mangaScript'
 import { MAX_NUMBERED_CHAPTERS, numberedChapterLink, numberedChapters, type NumberedChapterLink } from './chapterLinks'
-import { chapterNumberOf, forgetSeries, lastRemembered, readSeries, rememberChapter, seriesKeyOf, storyBefore as storyBeforeChapter } from './seriesMemory'
+import { chapterNumberOf, chaptersLeft, clearMadeChapters, forgetSeries, lastRemembered, madeChapters, markChapterMade, readSeries, rememberChapter, seriesKeyOf, storyBefore as storyBeforeChapter } from './seriesMemory'
 
 /** The AI Manga tab (right sidebar): already-cut manga panels in, and one
  * click puts a narrated story recap on the Timeline -- the panels three side
@@ -265,6 +265,14 @@ export function MangaPanel(): JSX.Element {
     }
   }
   const chosenChapters = range ? (episodes ? episodes.filter((e) => e.number >= range.from && e.number <= range.to) : numbered ? numberedChapters(numbered, range.from, range.to) : []) : []
+  // Chapters of the run already made onto this video (a run that stopped):
+  // the next run carries on after them instead of making them again. Only
+  // while the video is still on the Timeline.
+  const videoOnTimeline = sequence.clips.some((c) => c.type === 'image')
+  const madeHere = useMemo(() => (videoOnTimeline ? madeChapters(projectId, seriesKey) : []), [videoOnTimeline, projectId, seriesKey, memoryTick])
+  const leftChapters = chaptersLeft(chosenChapters, madeHere)
+  const madeInRange = chosenChapters.length - leftChapters.length
+  const rangeNote = chosenChapters.length === 1 ? (madeInRange ? '1 chapter · already made' : '1 chapter') : leftChapters.length === 0 ? `All ${chosenChapters.length} already on the Timeline` : madeInRange > 0 ? `${madeInRange} made · ${leftChapters.length} left, from Chapter ${leftChapters[0].number}` : `${chosenChapters.length} chapters · one long video`
   const setRangeEnd = (end: 'from' | 'to', value: string): void => {
     const n = Math.max(0, Math.floor(Number(value)))
     if (!Number.isFinite(n)) return
@@ -280,7 +288,10 @@ export function MangaPanel(): JSX.Element {
   }
 
   const generate = async (): Promise<void> => {
-    if (chosenChapters.length > 1) return void makeChapters(chosenChapters)
+    if (chosenChapters.length > 1) {
+      if (leftChapters.length === 0) return void setNote(`Chapters ${chosenChapters[0].number} to ${chosenChapters[chosenChapters.length - 1].number} are already on the Timeline.`)
+      return void makeChapters(leftChapters)
+    }
     const before = storyBefore()
     const number = loadedUrl ? chapterNumberOf(loadedUrl, episodes, samePage) : null
     if (before) return void (await makeChapter(panels, { storySoFar: before, continues: true }, number))
@@ -338,6 +349,7 @@ export function MangaPanel(): JSX.Element {
     rememberStory(answer.data.storySoFar ?? '')
     // For the next episode, whenever it is made.
     rememberChapter(seriesKeyOf(chapterLink), chapterNumber, answer.data.storySoFar ?? '', comicTitle || answer.data.title)
+    markChapterMade(projectId, seriesKeyOf(chapterLink), chapterNumber)
     setMemoryTick((t) => t + 1)
     return answer.data.storySoFar ?? ''
   }
@@ -349,6 +361,8 @@ export function MangaPanel(): JSX.Element {
     stopRunRef.current = false
     let story = storyBefore()
     const continuing = !!story
+    // A new video: what an earlier video in this project made is gone.
+    if (!continuing) clearMadeChapters(projectId, seriesKeyOf(chapters[0]?.url ?? ''))
     // Not carrying on a video in this project: the series' story before
     // the first chapter of the run, from episodes made before.
     const earlier = continuing ? null : storyBeforeChapter(readSeries(seriesKeyOf(chapters[0]?.url ?? '')), chapters[0]?.number ?? null)
@@ -459,8 +473,12 @@ export function MangaPanel(): JSX.Element {
     } else {
       restoreSequence(next)
     }
-    // The recap's text in the Recap Script box too, to read or edit.
-    storeRecapScript(projectId, mangaScriptFromPassages(placed.map((g) => g.lines.map((l) => l.text))))
+    // The recap's text in the Recap Script box too, to read or edit: the
+    // chapter as one flowing paragraph after the chapters before it, so a
+    // run of chapters reads as one story. A new manga video (nothing on the
+    // Timeline before it) starts the box afresh.
+    const fresh = !sequence.clips.some((c) => c.type === 'image' || c.type === 'video')
+    storeRecapScript(projectId, mangaScriptFromPassages([placed.flatMap((g) => g.lines.map((l) => l.text))]), fresh)
     const minutes = (result.end - result.start) / 60
     setNote(`"${job.title}": ${counted} panels, ${minutes >= 1 ? `${minutes.toFixed(1)} min` : `${Math.round(result.end - result.start)} s`}, placed at ${Math.round(result.start)} s on the Timeline.${job.skipped ? ` ${job.skipped} passage(s) got no voice and show silently.` : ''}${job.leftOut ? ` ${job.leftOut} picture(s) with only words left out.` : ''}`)
     placedRef.current?.(true)
@@ -499,7 +517,7 @@ export function MangaPanel(): JSX.Element {
               {episodes.map((e) => <option key={e.url} value={e.number}>EP{e.number}</option>)}
             </select>
             <span className="manga-studio-range-note" title="Each chapter is written by Gemini (about one request; the free key has 20 a day) and voiced by KiriTTS (credits).">
-              {chosenChapters.length === 1 ? '1 chapter' : `${chosenChapters.length} chapters · one long video`}
+              {rangeNote}
             </span>
           </div>
         )}
@@ -513,7 +531,7 @@ export function MangaPanel(): JSX.Element {
               className="manga-studio-range-note"
               title="The links of the next chapters are made from the number in this link; a chapter that does not exist stops the run, keeping the ones already made. Each chapter is written by Gemini (about one request; the free key has 20 a day) and voiced by KiriTTS (credits)."
             >
-              {chosenChapters.length === 1 ? '1 chapter' : `${chosenChapters.length} chapters · one long video`}
+              {rangeNote}
             </span>
           </div>
         )}
@@ -642,9 +660,9 @@ export function MangaPanel(): JSX.Element {
         <div className="manga-studio-row">
           <span className="manga-studio-spacer" />
           {(jobId || run) && <button type="button" className="manga-studio-cancel" onClick={stopRun}>{run ? 'Stop' : 'Cancel'}</button>}
-          <button type="button" className="manga-studio-generate" disabled={busy || (panels.length === 0 && chosenChapters.length < 2) || !form.voice} title="Gemini reads the panels and writes the narration; KiriTTS speaks it (uses KiriTTS credits). Each panel stays on screen as long as its voice." onClick={() => void generate()}>
+          <button type="button" className="manga-studio-generate" disabled={busy || (panels.length === 0 && chosenChapters.length < 2) || (chosenChapters.length > 1 && leftChapters.length === 0) || !form.voice} title="Gemini reads the panels and writes the narration; KiriTTS speaks it (uses KiriTTS credits). Each panel stays on screen as long as its voice." onClick={() => void generate()}>
             <SparkleIcon size={14} />
-            {busy ? 'Working…' : chosenChapters.length > 1 ? `Make ${chosenChapters.length} chapters` : 'Make Manga Video'}
+            {busy ? 'Working…' : chosenChapters.length > 1 ? (leftChapters.length === 0 ? 'All made' : madeInRange > 0 ? `Continue · ${leftChapters.length} ${leftChapters.length === 1 ? 'chapter' : 'chapters'} left` : `Make ${chosenChapters.length} chapters`) : 'Make Manga Video'}
           </button>
         </div>
       </div>

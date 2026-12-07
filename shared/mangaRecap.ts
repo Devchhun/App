@@ -300,3 +300,96 @@ export function isGoodCutout(rgba: ArrayLike<number>): boolean {
 export function asMangaMotion(value: unknown): MangaMotion {
   return (MANGA_MOTIONS as readonly string[]).includes(String(value)) ? (value as MangaMotion) : 'none'
 }
+
+/** Passages read in ONE take of the voice: KiriTTS gives each request its
+ * own small differences of pitch, pace and tone, so a recap voiced passage
+ * by passage sounded like many readings stitched together. Several passages
+ * read in one go are one voice, read on without a break; the take is then
+ * cut back into the passages at the pauses between their sentences. */
+export const MANGA_TAKE_MAX_CHARS = 1000
+export const MANGA_TAKE_MAX_PASSAGES = 10
+
+/** Passages (their text, '' for one with nothing to say) packed into takes,
+ * in order: each take a run of passage numbers, under `maxChars` and
+ * `maxPassages`. A passage with nothing to say is in no take. */
+export function packVoiceTakes(texts: string[], maxChars = MANGA_TAKE_MAX_CHARS, maxPassages = MANGA_TAKE_MAX_PASSAGES): number[][] {
+  const takes: number[][] = []
+  let current: number[] = []
+  let chars = 0
+  texts.forEach((raw, i) => {
+    const text = raw.trim()
+    if (!text) return
+    if (current.length > 0 && (chars + 1 + text.length > maxChars || current.length >= maxPassages)) {
+      takes.push(current)
+      current = []
+      chars = 0
+    }
+    current.push(i)
+    chars += (chars ? 1 : 0) + text.length
+  })
+  if (current.length) takes.push(current)
+  return takes
+}
+
+export interface Silence {
+  start: number
+  end: number
+}
+
+/** Where each sentence of a take ends: the times (n - 1 of them for n
+ * sentences) of the pauses between them, each in the middle of its pause.
+ *
+ * The voice reads at a steady pace, so a sentence lasts about its share of
+ * the characters; and it pauses longer between sentences than inside one.
+ * Out of every pause found, the n - 1 that best fit both are chosen
+ * (dynamic programming over the pauses, in order). Null when there are
+ * fewer pauses than sentence breaks: the take cannot be cut reliably. */
+export function sentenceBreaks(sentenceChars: number[], silences: Silence[], seconds: number): number[] | null {
+  const n = sentenceChars.length
+  if (n <= 1) return []
+  // Pauses inside the speech only (not the silence before or after it).
+  const lead = silences.find((s) => s.start <= 0.05)?.end ?? 0
+  const tailStart = silences.find((s) => s.end >= seconds - 0.05)?.start ?? seconds
+  const inner = silences.filter((s) => s.start > lead + 0.05 && s.end < tailStart - 0.05 && s.end > s.start)
+  const m = inner.length
+  if (m < n - 1) return null
+  const totalChars = sentenceChars.reduce((sum, c) => sum + Math.max(1, c), 0)
+  const speech = Math.max(0.1, tailStart - lead)
+  const expected = sentenceChars.map((c) => (speech * Math.max(1, c)) / totalChars)
+  const mid = inner.map((s) => (s.start + s.end) / 2)
+  // A long pause is likely a sentence break: worth up to this much cost.
+  const bonus = inner.map((s) => 0.3 * Math.min(1, (s.end - s.start) / 0.6))
+  const err = (dur: number, exp: number): number => ((dur - exp) / Math.max(exp, 0.6)) ** 2
+  // best[i][j]: sentence i (0-based) ends at pause j.
+  const best: number[][] = Array.from({ length: n - 1 }, () => new Array(m).fill(Infinity))
+  const from: number[][] = Array.from({ length: n - 1 }, () => new Array(m).fill(-1))
+  for (let j = 0; j < m; j++) best[0][j] = err(mid[j] - lead, expected[0]) - bonus[j]
+  for (let i = 1; i < n - 1; i++) {
+    for (let j = i; j < m; j++) {
+      for (let k = i - 1; k < j; k++) {
+        if (best[i - 1][k] === Infinity) continue
+        const cost = best[i - 1][k] + err(mid[j] - mid[k], expected[i]) - bonus[j]
+        if (cost < best[i][j]) {
+          best[i][j] = cost
+          from[i][j] = k
+        }
+      }
+    }
+  }
+  let end = -1
+  let lowest = Infinity
+  for (let j = n - 2; j < m; j++) {
+    const cost = best[n - 2][j] + err(tailStart - mid[j], expected[n - 1])
+    if (cost < lowest) {
+      lowest = cost
+      end = j
+    }
+  }
+  if (end < 0) return null
+  const picks: number[] = new Array(n - 1)
+  for (let i = n - 2, j = end; i >= 0; i--) {
+    picks[i] = j
+    j = from[i][j]
+  }
+  return picks.map((j) => round3(mid[j]))
+}

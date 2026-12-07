@@ -62,12 +62,22 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
       .focusRouterWindow()
       .then((open) => {
         if (!alive) return
-        if (open) closeRef.current()
-        else setChecked(true)
+        if (open) {
+          closeRef.current()
+          return
+        }
+        setChecked(true)
+        // Its window of its own, made ready now and kept hidden: dragged out
+        // it only has to be shown (a new one takes a third of a second).
+        const b = boxRef.current
+        window.api.windowControls.prepareRouterWindow({ x: window.screenX + b.x, y: window.screenY + b.y, w: b.w, h: b.h })
       })
       .catch(() => alive && setChecked(true))
     return () => {
       alive = false
+      // Closed without being brought out: the hidden one goes too (one
+      // already shown is left alone).
+      window.api.windowControls.discardRouterWindow()
     }
   }, [])
   const popOut = (screenX: number, screenY: number, focus: boolean): void => {
@@ -101,6 +111,19 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
     }
   }, [])
 
+  // Dragged out, every raw pointer move (as often as the mouse reports, not
+  // once a frame like pointermove) tells the main process to move the
+  // window to the mouse now.
+  useEffect(() => {
+    const el = frame.current
+    if (!el) return
+    const step = (): void => {
+      if (drag.current && outRef.current) window.api.windowControls.stepRouterWindow()
+    }
+    el.addEventListener('pointerrawupdate', step)
+    return () => el.removeEventListener('pointerrawupdate', step)
+  }, [])
+
   useEffect(() => {
     const onResize = (): void => setBox((b) => fitFloat(b))
     window.addEventListener('resize', onResize)
@@ -118,7 +141,10 @@ export function GeminiRouterFloat({ onClose }: { onClose: () => void }): JSX.Ele
     const d = drag.current
     if (!d) return
     // Out already: the main process moves it, reading the mouse itself.
-    if (outRef.current) return
+    if (outRef.current) {
+      window.api.windowControls.stepRouterWindow()
+      return
+    }
     if (e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) {
       outRef.current = true
       setOut(true)

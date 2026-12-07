@@ -7,7 +7,7 @@ import { WindowControls } from '../nav/Titlebar'
 import { SparkleIcon, PlusIcon, TrashIcon, GridViewIcon, ListViewIcon, MenuDotsIcon, SunIcon, MoonIcon, SettingsIcon, VideoTrackIcon, HamburgerIcon } from '../nav/icons'
 import { useUiState } from '../nav/UiStateContext'
 import { markHomeSeen } from './homeSession'
-import { HomeHero } from './HomeHero'
+import { HomeLauncher } from './HomeLauncher'
 
 /** The screen the app opens on: a big "Create project" and every project
  * on this machine, newest edit first -- the CapCut home, in this app's
@@ -75,6 +75,7 @@ export function HomeScreen(): JSX.Element {
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const renameInputRef = useRef<HTMLInputElement>(null)
+  const listHeadRef = useRef<HTMLDivElement>(null)
 
   const refresh = useCallback(async () => {
     const [list, bin] = await Promise.all([window.api.project.list(), window.api.project.listTrash()])
@@ -125,9 +126,6 @@ export function HomeScreen(): JSX.Element {
     return q ? source.filter((p) => p.name.toLowerCase().includes(q)) : source
   }, [view, projects, trashed, search])
 
-  /** The banner: the latest projects that have something to show. */
-  const heroProjects = useMemo(() => (projects ?? []).filter((p) => p.clipCount > 0 && (p.thumbnailUrl || p.previewVideoUrl)).slice(0, 7), [projects])
-  const showHero = view === 'projects' && !search.trim() && !selecting && heroProjects.length > 0
 
   /** The open project is in use (and autosave would write it straight
    * back), so it is never part of a batch move to Trash. */
@@ -259,6 +257,21 @@ export function HomeScreen(): JSX.Element {
     await refresh()
   }
 
+  /** Every empty project but the open one, to Trash in one go. */
+  const trashEmpties = async (items: ProjectSummary[]): Promise<void> => {
+    const list = items.filter((p) => p.id !== projectId)
+    if (list.length === 0) return
+    const ok = await confirm({
+      title: `Move ${countLabel(list.length)} with nothing in them to Trash?`,
+      message: 'They stay in Trash until you delete them forever, so this can be undone. The project that is open stays.',
+      confirmLabel: 'Move to Trash',
+      danger: true
+    })
+    if (!ok) return
+    for (const p of list) await window.api.project.trash(p.id)
+    await refresh()
+  }
+
   const restore = async (p: ProjectSummary): Promise<void> => {
     await window.api.project.restore(p.id)
     await refresh()
@@ -334,17 +347,32 @@ export function HomeScreen(): JSX.Element {
         </nav>
 
         <main className="home-main editor-scroll">
-          {showHero && <HomeHero projects={heroProjects} currentId={projectId} busy={busy} onOpen={(id) => void openProject(id)} onCreate={() => void createProject()} />}
-          {view === 'projects' && !showHero && (
-            <button className="home-create" onClick={() => void createProject()} disabled={busy}>
-              <span className="home-create-plus">
-                <PlusIcon size={18} />
-              </span>
-              Create project
-            </button>
+          {!selecting && (
+            <HomeLauncher
+              projects={projects ?? []}
+              trashCount={trashed.length}
+              view={view}
+              currentId={projectId}
+              busy={busy}
+              onOpen={(id) => void openProject(id)}
+              onCreate={() => void createProject()}
+              onContinue={
+                projectId
+                  ? () => {
+                      markHomeSeen()
+                      closeHome()
+                    }
+                  : null
+              }
+              onView={(next) => {
+                setView(next)
+                listHeadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }}
+              onSettings={(category) => openSettings(category)}
+            />
           )}
 
-          <div className="home-list-head">
+          <div className="home-list-head" ref={listHeadRef}>
             <h2 className="home-list-title">
               {view === 'trash' ? 'Trash' : 'Projects'} <span className="home-list-count">({shown.length})</span>
             </h2>
@@ -536,10 +564,27 @@ export function HomeScreen(): JSX.Element {
                   </div>
                   {cards}
                 </div>
+              ) : section.small ? (
+                // The empty projects: one quiet row of small chips, and a way
+                // to clear them out (the open one stays).
+                <section key={section.key} className="home-empties">
+                  <div className="home-empties-head">
+                    <h3 className="home-empties-title">
+                      {section.title} <span className="home-list-count">({section.items.length})</span>
+                    </h3>
+                    {!selecting && section.items.some((p) => p.id !== projectId) && (
+                      <button className="home-empties-clear" onClick={() => void trashEmpties(section.items)}>
+                        <TrashIcon size={13} />
+                        Move to Trash
+                      </button>
+                    )}
+                  </div>
+                  <div className="home-empties-row">{cards}</div>
+                </section>
               ) : (
-                <PosterStrip key={section.key} title={section.title} small={section.small}>
+                <div key={section.key} className="home-grid">
                   {cards}
-                </PosterStrip>
+                </div>
               )
               })}
             </>
@@ -555,57 +600,5 @@ function HomeGlyph(): JSX.Element {
     <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 9.5 10 3l7 6.5V17a1 1 0 0 1-1 1h-4v-5H8v5H4a1 1 0 0 1-1-1z" />
     </svg>
-  )
-}
-
-/** One row of project posters that scrolls sideways (the streaming-home
- * row), with arrows at its ends while there is more to see that way. */
-function PosterStrip({ title, small, children }: { title: string; small: boolean; children: React.ReactNode }): JSX.Element {
-  const ref = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ left: false, right: false })
-  const measure = useCallback(() => {
-    const el = ref.current
-    if (!el) return
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
-  }, [])
-  useEffect(() => {
-    measure()
-    const el = ref.current
-    if (!el) return
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [measure, children])
-  const page = (direction: number): void => {
-    const el = ref.current
-    if (el) el.scrollBy({ left: direction * el.clientWidth * 0.85, behavior: 'smooth' })
-  }
-  return (
-    <section className={small ? 'home-strip-wrap home-strip-wrap-small' : 'home-strip-wrap'}>
-      {title && (
-        <div className="home-strip-head">
-          <h3 className="home-strip-title">{title}</h3>
-        </div>
-      )}
-      <div className="home-strip-frame">
-        <div ref={ref} className="home-strip" onScroll={measure}>
-          {children}
-        </div>
-        {edges.left && (
-          <button className="home-strip-arrow home-strip-arrow-left" aria-label="Scroll left" onClick={() => page(-1)}>
-            <svg width={18} height={18} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ transform: 'scaleX(-1)' }}>
-              <path d="m7.5 4 6 6-6 6" />
-            </svg>
-          </button>
-        )}
-        {edges.right && (
-          <button className="home-strip-arrow home-strip-arrow-right" aria-label="Scroll right" onClick={() => page(1)}>
-            <svg width={18} height={18} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="m7.5 4 6 6-6 6" />
-            </svg>
-          </button>
-        )}
-      </div>
-    </section>
   )
 }

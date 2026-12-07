@@ -324,6 +324,9 @@ const windowControlsApi = {
   openRouterWindow: (box: import('@shared/window').RouterWindowBox | null, focus: boolean): Promise<boolean> => ipcRenderer.invoke(WINDOW_IPC.routerOpen, box, focus),
   followRouterWindow: (dx: number, dy: number): void => ipcRenderer.send(WINDOW_IPC.routerFollow, dx, dy),
   dropRouterWindow: (): void => ipcRenderer.send(WINDOW_IPC.routerDrop),
+  stepRouterWindow: (): void => ipcRenderer.send(WINDOW_IPC.routerMove),
+  prepareRouterWindow: (box: import('@shared/window').RouterWindowBox): void => ipcRenderer.send(WINDOW_IPC.routerPrepare, box),
+  discardRouterWindow: (): void => ipcRenderer.send(WINDOW_IPC.routerDiscard),
   closeRouterWindow: (): Promise<void> => ipcRenderer.invoke(WINDOW_IPC.routerClose),
   focusRouterWindow: (): Promise<boolean> => ipcRenderer.invoke(WINDOW_IPC.routerFocus),
   onMaximizedChanged: (callback: (maximized: boolean) => void): (() => void) => {

@@ -95,3 +95,49 @@ export function forgetSeries(key: string | null): void {
     // Nothing to forget.
   }
 }
+
+/** The chapters of a series already made onto a project's video, so a run
+ * of chapters that stopped (Stop, the Gemini quota, a missing chapter)
+ * carries on from the next one instead of making them all again. Per
+ * project and series. */
+const MADE_KEY = 'cae-ai-manga-made-v1:'
+
+function madeKey(projectId: string | null, seriesKey: string): string {
+  return `${MADE_KEY}${projectId ?? 'draft'}|${seriesKey}`
+}
+
+export function madeChapters(projectId: string | null, seriesKey: string | null): number[] {
+  if (!seriesKey) return []
+  try {
+    const parsed = JSON.parse(localStorage.getItem(madeKey(projectId, seriesKey)) ?? '[]') as unknown
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)) : []
+  } catch {
+    return []
+  }
+}
+
+export function markChapterMade(projectId: string | null, seriesKey: string | null, chapter: number | null): void {
+  if (!seriesKey || chapter === null) return
+  const made = new Set(madeChapters(projectId, seriesKey))
+  made.add(chapter)
+  try {
+    localStorage.setItem(madeKey(projectId, seriesKey), JSON.stringify([...made].sort((a, b) => a - b)))
+  } catch {
+    // Not remembered: a later run makes this chapter again.
+  }
+}
+
+export function clearMadeChapters(projectId: string | null, seriesKey: string | null): void {
+  if (!seriesKey) return
+  try {
+    localStorage.removeItem(madeKey(projectId, seriesKey))
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+/** The chapters of a run still to make: those not made already. */
+export function chaptersLeft<T extends { number: number }>(chosen: T[], made: Iterable<number>): T[] {
+  const done = new Set(made)
+  return chosen.filter((c) => !done.has(c.number))
+}

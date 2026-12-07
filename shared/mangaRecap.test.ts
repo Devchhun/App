@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { voiceCutShort, withoutLatinAsides, asMangaMotion, isGoodCutout, joinPause, mangaClipMotion, panelPan, sortPanelPaths, timeLines, trioPlacement } from './mangaRecap'
+import { packVoiceTakes, sentenceBreaks, voiceCutShort, withoutLatinAsides, asMangaMotion, isGoodCutout, joinPause, mangaClipMotion, panelPan, sortPanelPaths, timeLines, trioPlacement } from './mangaRecap'
 
 describe('sortPanelPaths', () => {
   it('reads numbers in names as numbers', () => {
@@ -103,5 +103,31 @@ describe('isGoodCutout', () => {
     expect(isGoodCutout(pixels([[255, 6], [150, 30], [0, 64]]))).toBe(false)
     expect(isGoodCutout(pixels([[255, 16, 250], [255, 4], [0, 80]]))).toBe(false)
     expect(isGoodCutout([])).toBe(false)
+  })
+})
+
+describe('packVoiceTakes', () => {
+  it('packs passages in order under the limits and skips empty ones', () => {
+    expect(packVoiceTakes(['aaaa', '', 'bbbb', 'cccc', 'dd'], 9, 10)).toEqual([[0, 2], [3, 4]])
+    expect(packVoiceTakes(['a', 'b', 'c'], 100, 2)).toEqual([[0, 1], [2]])
+    expect(packVoiceTakes(['', ' '])).toEqual([])
+  })
+  it('gives a passage longer than the limit a take of its own', () => {
+    expect(packVoiceTakes(['x'.repeat(20), 'y'], 10, 10)).toEqual([[0], [1]])
+  })
+})
+
+describe('sentenceBreaks', () => {
+  it('picks the long pauses that fit the sentence lengths', () => {
+    // Three sentences of 10, 20 and 10 characters over 0.2-8.2 s of speech;
+    // a short breath inside the second one (4.0 s) is not a break.
+    const silences = [{ start: 0, end: 0.2 }, { start: 2.1, end: 2.5 }, { start: 4.0, end: 4.1 }, { start: 6.0, end: 6.4 }, { start: 8.2, end: 8.6 }]
+    expect(sentenceBreaks([10, 20, 10], silences, 8.6)).toEqual([2.3, 6.2])
+  })
+  it('cannot cut with fewer pauses than breaks', () => {
+    expect(sentenceBreaks([5, 5, 5], [{ start: 3, end: 3.3 }], 9)).toBeNull()
+  })
+  it('needs no break for one sentence', () => {
+    expect(sentenceBreaks([5], [], 3)).toEqual([])
   })
 })

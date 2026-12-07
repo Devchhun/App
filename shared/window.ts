@@ -12,6 +12,12 @@ export const WINDOW_IPC = {
   /** Dragged out: the window follows the mouse (grab offset dx, dy) until routerDrop. */
   routerFollow: 'window:routerFollow',
   routerDrop: 'window:routerDrop',
+  /** Dragged out: a pointer move in the editor, so the window takes the next step after the mouse at once. */
+  routerMove: 'window:routerMove',
+  /** Made ready and hidden while the Router floats in the editor, so dragging it out only has to show it. */
+  routerPrepare: 'window:routerPrepare',
+  /** The one made ready and never brought out: closed. */
+  routerDiscard: 'window:routerDiscard',
   /** Brings it forward if it is open; answers whether it was. */
   routerFocus: 'window:routerFocus',
   routerClose: 'window:routerClose'

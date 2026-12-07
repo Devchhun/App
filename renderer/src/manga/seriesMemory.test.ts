@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { chapterNumberOf, forgetSeries, lastRemembered, readSeries, rememberChapter, seriesKeyOf, storyBefore } from './seriesMemory'
+import { chapterNumberOf, chaptersLeft, clearMadeChapters, forgetSeries, lastRemembered, madeChapters, markChapterMade, readSeries, rememberChapter, seriesKeyOf, storyBefore } from './seriesMemory'
 
 const store = new Map<string, string>()
 beforeEach(() => {
@@ -44,5 +44,25 @@ describe('series memory', () => {
     rememberChapter(key, null, 'ignored', 'X')
     forgetSeries(key)
     expect(readSeries(key)).toBeNull()
+  })
+})
+
+describe('chapters made in a project', () => {
+  it('a stopped run carries on from the first chapter not made', () => {
+    const series = 'mangaread.org/manga/x'
+    markChapterMade('p1', series, 1)
+    markChapterMade('p1', series, 2)
+    markChapterMade('p1', series, 2)
+    expect(madeChapters('p1', series)).toEqual([1, 2])
+    expect(madeChapters('p2', series)).toEqual([])
+    const run = [1, 2, 3, 4].map((number) => ({ number, url: `u${number}` }))
+    expect(chaptersLeft(run, madeChapters('p1', series)).map((c) => c.number)).toEqual([3, 4])
+    clearMadeChapters('p1', series)
+    expect(madeChapters('p1', series)).toEqual([])
+  })
+  it('remembers nothing without a series or a chapter number', () => {
+    markChapterMade('p1', null, 1)
+    markChapterMade('p1', 's', null)
+    expect(madeChapters('p1', 's')).toEqual([])
   })
 })

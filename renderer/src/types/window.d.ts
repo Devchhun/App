@@ -197,6 +197,9 @@ declare global {
         openRouterWindow: (box: import('@shared/window').RouterWindowBox | null, focus: boolean) => Promise<boolean>
         followRouterWindow: (dx: number, dy: number) => void
         dropRouterWindow: () => void
+        stepRouterWindow: () => void
+        prepareRouterWindow: (box: import('@shared/window').RouterWindowBox) => void
+        discardRouterWindow: () => void
         closeRouterWindow: () => Promise<void>
         focusRouterWindow: () => Promise<boolean>
         onMaximizedChanged: (callback: (maximized: boolean) => void) => (() => void)
